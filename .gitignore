@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.flet/
+.dart_tool/
+build/
+*.apk
+*.aab
+*.keystore
+*.jks
+key.properties
+.env
+.env.*
