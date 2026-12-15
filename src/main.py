@@ -16,7 +16,7 @@ MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF
 START_Y = TOP + ROW + FINGER
 POINT_RADIUS, POINT_OFFSET, MASK_OPACITY = 9, 12, 90
 
-def main(page: ft.Page, start_in_catalog=True):
+def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     page.title = "Pulso de Lectura · Prueba"
     page.bgcolor = BG
     page.padding = 0
@@ -39,9 +39,12 @@ def main(page: ft.Page, start_in_catalog=True):
         ft.TransparentPointer(expand=True, content=shade),
     ])
 
-    final_note = ft.Text()
-    footer = ft.Container(visible=False, left=18, right=18, padding=12, bgcolor=BG,
-                          content=ft.Column(tight=True, spacing=4, controls=[
+    def stats_rows(reading):
+        return [ft.Text(f"{label}: {value}", size=13) for label,value in reading.stats()]
+
+    final_note = ft.Column(tight=True, spacing=2, controls=[])
+    footer = ft.Container(visible=False, left=18, right=18, bottom=8, padding=12, bgcolor=BG,
+                          content=ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO, controls=[
                               ft.Text("Fin del texto", size=18),
                               final_note,
                               ft.TextButton("Volver a mis libros", on_click=lambda _: show_catalog()),
@@ -68,7 +71,7 @@ def main(page: ft.Page, start_in_catalog=True):
     def update_footer():
         footer.visible = state["finished"] and state["height"] >= 300
         footer.top = TOP + ROW*len(state["pages"][state["index"]]) + 4
-        final_note.value = meter.summary()
+        final_note.controls = stats_rows(meter)
         if footer.parent is not None:
             footer.update()
 
@@ -111,7 +114,7 @@ def main(page: ft.Page, start_in_catalog=True):
         anchor = sum(map(len,old_rows[:old_i])) + (max(0,int((aperture(state["finger"], len(old_rows[old_i]), True)[0]-TOP)//ROW)) if old_rows and state["finger"] is not None else 0)
         pages = paginate(record["text"],w,h,state["margin"])
         if h >= 300:
-            capacity = max(1,int((h-TOP-132)//ROW))
+            capacity = max(1,int((h-TOP-252)//ROW))
             if len(pages[-1]) > capacity:
                 pages[-1:] = [pages[-1][:-capacity],pages[-1][-capacity:]]
         state.update(width=w, height=h, pages=pages, index=0, finger=START_Y, point=None, dragging=False)
@@ -168,7 +171,7 @@ def main(page: ft.Page, start_in_catalog=True):
                         page.pop_dialog()
                         show_catalog()
                     page.show_dialog(ft.AlertDialog(title=ft.Text("Fin del texto"),
-                        content=ft.Text(meter.summary()), actions=[ft.TextButton("Volver a mis libros",on_click=leave)]))
+                        content=ft.Column(tight=True, scroll=ft.ScrollMode.AUTO, controls=stats_rows(meter)), actions=[ft.TextButton("Volver a mis libros",on_click=leave)]))
             elif at_margin and state["index"]+1 < len(state["pages"]):
                 state["index"] += 1
                 start_page()
@@ -249,6 +252,25 @@ def main(page: ft.Page, start_in_catalog=True):
         safe.update()
         redraw()
 
+    import_lock = asyncio.Lock()
+
+    def report_error(error):
+        message = str(error) if isinstance(error,(str,ValueError)) else "No se pudo abrir ese PDF."
+        page.show_dialog(ft.AlertDialog(title=ft.Text("No se pudo importar"), content=ft.Text(message),
+                                       actions=[ft.TextButton("Cerrar",on_click=lambda _: page.pop_dialog())]))
+
+    async def handle_pdf(name, data):
+        try:
+            if len(data) > 35*1024*1024:
+                raise ValueError("Para esta prueba elige un PDF de hasta 35 MB.")
+            async with import_lock:
+                key = await asyncio.to_thread(library.add, name, data)
+                open_book(key)
+        except Exception as exc:
+            report_error(exc)
+            return False
+        return True
+
     async def import_pdf(_):
         try:
             files = await picker.pick_files(dialog_title="Elegir PDF", file_type=ft.FilePickerFileType.CUSTOM,
@@ -259,31 +281,30 @@ def main(page: ft.Page, start_in_catalog=True):
             if file.size > 35*1024*1024:
                 raise ValueError("Para esta prueba elige un PDF de hasta 35 MB.")
             data = bytes(file.bytes) if file.bytes else await asyncio.to_thread(Path(file.path).read_bytes)
-            key = await asyncio.to_thread(library.add, file.name, data)
+            await handle_pdf(file.name, data)
         except Exception as exc:
-            message = str(exc) if isinstance(exc,ValueError) else "No se pudo abrir ese PDF."
-            page.show_dialog(ft.AlertDialog(title=ft.Text("No se pudo importar"), content=ft.Text(message),
-                                           actions=[ft.TextButton("Cerrar",on_click=lambda _: page.pop_dialog())]))
-            return
-        open_book(key)
+            report_error(exc)
 
     def show_catalog():
         state["catalog"] = True
         entries = []
         for key, item in library.books.items():
-            details = ft.Text(Reading(item).summary(), visible=False)
+            details = ft.Column(controls=stats_rows(Reading(item)), tight=True, spacing=2, visible=False)
             def toggle(_, detail=details):
                 detail.visible = not detail.visible
                 detail.update()
             entries.append(ft.GestureDetector(on_tap=toggle,on_double_tap=lambda _, k=key: open_book(k),
                 content=ft.Container(padding=8, content=ft.Column(controls=[ft.Text(item["title"]),details]))))
-        safe.content = ft.Container(padding=20, content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
-            ft.Text("Mis libros", size=24),
-            ft.FilledButton("Abrir PDF",on_click=import_pdf),
-            ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
-            *([ft.Text("Toca un título para ver sus datos. Doble toque para abrir.")] if entries else []),
-            *entries,
-        ]))
+        safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
+            ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
+                ft.Text("Mis libros", size=24),
+                ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
+                *([ft.Text("Toca un título para ver sus datos. Doble toque para abrir.")] if entries else []),
+                *entries,
+            ])),
+            ft.Container(bottom=16, right=16, content=ft.FloatingActionButton(
+                icon=ft.Icons.ADD, tooltip="Abrir PDF",on_click=import_pdf)),
+        ])
         safe.update()
 
     sheet.on_resize = on_resize
@@ -294,6 +315,9 @@ def main(page: ft.Page, start_in_catalog=True):
     page.add(safe)
     if start_in_catalog:
         show_catalog()
+    if pdf_consumer is not None:
+        page.run_task(pdf_consumer, handle_pdf, report_error)
 
 if __name__ == "__main__":
-    ft.run(main)
+    from android_inbox import consume_android_pdfs
+    ft.run(lambda page: main(page, pdf_consumer=consume_android_pdfs))

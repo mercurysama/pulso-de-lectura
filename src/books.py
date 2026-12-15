@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import re
 
-def pdf_text(data):
+def extract_pdf(data):
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data))
     if reader.is_encrypted and not reader.decrypt(""):
@@ -29,7 +29,10 @@ def pdf_text(data):
             clean.append(" ".join(kept))
     if not clean:
         raise ValueError("No hay texto seleccionable. Esta versión no lee documentos escaneados.")
-    return "\n\n".join(clean)
+    return "\n\n".join(clean), len(pages)
+
+def pdf_text(data):
+    return extract_pdf(data)[0]
 
 class Library:
     def __init__(self, directory=None):
@@ -45,7 +48,14 @@ class Library:
     def add(self, name, data):
         key = sha256(data).hexdigest()
         if key not in self.books:
-            self.books[key] = {"title": Path(name).stem, "text": pdf_text(data)}
+            text, page_count = extract_pdf(data)
+            self.books[key] = {"title": Path(name).stem, "text": text,
+                               "pdf_pages": page_count, "document_words": words(text)}
+            self.save()
+        elif "pdf_pages" not in self.books[key]:
+            _, page_count = extract_pdf(data)
+            entry = self.books[key]
+            entry.update(pdf_pages=page_count, document_words=words(entry["text"]))
             self.save()
         return key
 
@@ -81,6 +91,22 @@ class Reading:
 
     def persist(self):
         self.record.update(seen=sorted(self.seen), words=self.words, seconds=self.seconds)
+
+    def stats(self):
+        pages = self.record.get("pdf_pages")
+        total_words = self.record.get("document_words")
+        if total_words is None:
+            total_words = words(self.record.get("text",""))
+        seconds = round(self.seconds)
+        rate = str(round(self.words * 60 / self.seconds)) if self.seconds and self.words else "Sin datos"
+        duration = f"{seconds//3600} h {(seconds//60)%60:02d} min {seconds%60:02d} s" if seconds >= 3600 else f"{seconds//60} min {seconds%60:02d} s"
+        return [
+            ("Páginas del PDF", str(pages) if pages is not None else "No disponible"),
+            ("Palabras del documento", str(total_words)),
+            ("Palabras/minuto (est.)", rate),
+            ("Tiempo activo", duration),
+            ("Palabras medidas", str(self.words)),
+        ]
 
     def summary(self):
         seconds = round(self.seconds)

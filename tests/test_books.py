@@ -20,7 +20,7 @@ def sample_pdf(lines):
                                  NameObject("/BaseFont"):NameObject("/Helvetica")})
         page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):font})})
         page_stream = DecodedStreamObject()
-        page_stream.set_data(("BT /F1 12 Tf 30 470 Td " + " ".join(f"({line}) Tj 0 -20 Td" for line in page_lines)+" ET").encode())
+        page_stream.set_data(("BT /F1 12 Tf 30 470 Td " + " ".join(f"({line}) Tj 0 -20 Td" for line in page_lines)+" ET").encode("latin1"))
         page[NameObject("/Contents")] = writer._add_object(page_stream)
     out = BytesIO()
     writer.write(out)
@@ -33,7 +33,27 @@ class TestBooks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             library = Library(temp)
             key = library.add("Prueba.pdf",data)
-            self.assertEqual(Library(temp).books[key]["title"],"Prueba")
+            stored = Library(temp).books[key]
+            self.assertEqual(stored["title"],"Prueba")
+            self.assertEqual(stored["pdf_pages"],2)
+            self.assertEqual(stored["document_words"],4)
+
+    def test_reimport_backfills_stats_without_overwriting_progress(self):
+        data = sample_pdf([["Primera página."],[],["Última página."]])
+        library = Library()
+        key = library.add("Prueba.pdf", data)
+        entry = library.books[key]
+        entry.pop("pdf_pages")
+        entry.pop("document_words")
+        entry.update(words=2,seconds=8,page=1,finished=True)
+        self.assertEqual(dict(Reading(entry).stats())["Páginas del PDF"],"No disponible")
+        self.assertEqual(library.add("Prueba.pdf",data),key)
+        self.assertEqual(dict(Reading(entry).stats()),{
+            "Páginas del PDF":"3","Palabras del documento":"4","Palabras/minuto (est.)":"15",
+            "Tiempo activo":"0 min 08 s","Palabras medidas":"2",
+        })
+        self.assertTrue(entry["finished"])
+        self.assertEqual(entry["page"],1)
     def test_no_ocr(self):
         with self.assertRaisesRegex(ValueError,"texto seleccionable"):
             pdf_text(sample_pdf([[]]))
@@ -48,7 +68,9 @@ class TestBooks(unittest.TestCase):
         page = SimpleNamespace(width=360,height=640,services=[],add=lambda root: setattr(page,"root",root))
         with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files", return_value=[SimpleNamespace(bytes=data, size=len(data), name="Uno.pdf")]):
             main(page)
-            button = page.root.content.content.controls[1]
+            button = page.root.content.controls[-1].content
+            self.assertIsInstance(button,ft.FloatingActionButton)
+            self.assertEqual(button.tooltip,"Abrir PDF")
             asyncio.run(button.on_click(None))
             gesture = page.root.content
             lines = gesture.content.controls[0].content.shapes
@@ -60,5 +82,7 @@ class TestBooks(unittest.TestCase):
             gesture.on_pan_end(None)
             footer = gesture.content.controls[-1]
             self.assertTrue(footer.visible)
+            self.assertEqual(len(footer.content.controls[1].controls),5)
+            self.assertEqual(footer.content.controls[1].controls[0].value,"Páginas del PDF: 1")
             footer.content.controls[-1].on_click(None)
-            self.assertEqual(page.root.content.content.controls[0].value, "Mis libros")
+            self.assertEqual(page.root.content.controls[0].content.controls[0].value, "Mis libros")
