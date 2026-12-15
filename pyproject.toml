@@ -1,12 +1,12 @@
 [project]
 name = "lector-guia-bloque-0"
-version = "0.1.3"
+version = "0.1.4"
 requires-python = ">=3.12"
 dependencies = ["flet==1.1.4"]
 
 [tool.flet]
 org = "com.mercury"
-product = "Lector Guía · Prueba"
+product = "Pulso de Lectura"
 description = "Prueba de gestos sin libros reales"
 
 [tool.flet.app]

@@ -28,6 +28,6 @@ flet build apk --yes --arch arm64-v8a
 
 La compilación de prueba usa archivos ficticios y no requiere claves de producción. Las pruebas de Python cubren geometría, paginación y enlace de callbacks; no sustituyen el reconocimiento táctil del sistema operativo.
 
-## Próxima prueba
+## Cambios en v0.1.4
 
-La versión 0.1.3 tiene una máscara opaca. Para la siguiente prueba está acordada una máscara negra al 90 % por defecto, con 95 % para comparar. El tema se aplica solo a la zona de texto; el margen inferior sigue siendo negro opaco.
+El punto guía acompaña al dedo y permanece en la posición al soltarlo. Al avanzar de página regresa arriba. La máscara siempre es negra; el menú permite probar 90 % (predeterminado), 95 % o 100 %. El margen inferior es negro opaco y el fondo y las letras de la zona de lectura se definen por separado. El prototipo conserva un solo tema visual: los temas adicionales todavía no se implementan.
