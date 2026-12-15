@@ -22,7 +22,7 @@ class FletBindingTest(unittest.TestCase):
     def setUp(self):
         self.page = PageFake()
         self.page.dialog = None
-        main(self.page)
+        main(self.page, start_in_catalog=False)
         self.gesture = self.page.root.content
         self.text = self.gesture.content.controls[0].content
         self.mask = self.gesture.content.controls[1].content

@@ -1,0 +1,91 @@
+"""Importación local y medición de lectura para el prototipo."""
+from collections import Counter
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import json
+import re
+
+def pdf_text(data):
+    from pypdf import PdfReader
+    reader = PdfReader(BytesIO(data))
+    if reader.is_encrypted and not reader.decrypt(""):
+        raise ValueError("El PDF está protegido con contraseña.")
+    if len(reader.pages) > 500:
+        raise ValueError("Para esta prueba elige un PDF de hasta 500 páginas.")
+    pages = [[line.strip() for line in (p.extract_text() or "").splitlines()] for p in reader.pages]
+    pages = [[line for line in lines if line] for lines in pages]
+    edge_counts = Counter(line for lines in pages if len(lines) > 2 for line in set((lines[0], lines[-1])))
+    repeated = {line for line,n in edge_counts.items() if n > 1 and n >= .6*len(pages)}
+    clean = []
+    for number, lines in enumerate(pages, 1):
+        kept = []
+        for i, line in enumerate(lines):
+            if len(lines) > 2 and i in (0,len(lines)-1):
+                if line in repeated or (i == len(lines)-1 and len(pages)>1 and line == str(number)):
+                    continue
+            kept.append(line)
+        if kept:
+            clean.append(" ".join(kept))
+    if not clean:
+        raise ValueError("No hay texto seleccionable. Esta versión no lee documentos escaneados.")
+    return "\n\n".join(clean)
+
+class Library:
+    def __init__(self, directory=None):
+        self.directory = Path(directory) if directory else None
+        self.books = {}
+        if self.directory:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            try:
+                self.books = json.loads((self.directory / "books.json").read_text())
+            except (OSError, ValueError):
+                pass
+
+    def add(self, name, data):
+        key = sha256(data).hexdigest()
+        if key not in self.books:
+            self.books[key] = {"title": Path(name).stem, "text": pdf_text(data)}
+            self.save()
+        return key
+
+    def save(self):
+        if self.directory:
+            tmp = self.directory / "books.tmp"
+            tmp.write_text(json.dumps(self.books, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.directory / "books.json")
+
+class Reading:
+    def __init__(self, record):
+        self.record = record
+        self.seen = set(record.get("seen", []))
+        self.seconds = record.get("seconds", 0)
+        self.words = record.get("words", 0)
+        self.current = None
+
+    def observe(self, row, words, now):
+        previous = self.current
+        self.current = (row, words, now) if row is not None else None
+        if previous is None:
+            return
+        index, tokens, started = previous
+        if row == index:
+            self.current = previous
+            return
+        # An instant swipe is not evidence of reading. Cap single uninterrupted dwell.
+        duration = now - started
+        if index not in self.seen and .25 <= duration <= 15 and (row is None or row == index+1):
+            self.seen.add(index)
+            self.words += tokens
+            self.seconds += duration
+
+    def persist(self):
+        self.record.update(seen=sorted(self.seen), words=self.words, seconds=self.seconds)
+
+    def summary(self):
+        seconds = round(self.seconds)
+        rate = f"{round(self.words*60/self.seconds)} ppm aprox." if self.seconds and self.words else "Sin datos de ritmo"
+        return f"Tiempo activo: {seconds//60} min {seconds%60:02d} s · {rate}"
+
+def words(line):
+    return len(re.findall(r"\b[\w]+(?:[-’'][\w]+)*\b", line))

@@ -1,33 +1,28 @@
-# Pulso de Lectura · Bloque 0
+# Pulso de Lectura
 
-Prototipo aislado en Python y Flet. Solo incluye texto ficticio. No importa libros, no pide acceso al almacenamiento compartido y no modifica ningún repositorio.
+Lector de prueba para Android en Python y Flet, con máscara negra y punto guía. Funciona sin servidor y procesa el texto de los PDFs en el dispositivo.
 
-## Prueba en Android
+## Probar v0.2.0
 
-1. Abrir la APK de prueba. Debe aparecer la primera línea, con el resto oculto, y el punto de inicio debajo.
-2. Tocar a la derecha para avanzar y a la izquierda para retroceder. En la primera/última pantalla no debe ir más allá.
-3. Dar doble toque en el mismo lado. Debe abrirse el menú sin que cambie el número de pantalla.
-4. Volver al texto, apoyar el dedo y arrastrar hacia abajo y hacia arriba. Debe aparecer la franja encima del dedo, sin cambios de página. El último renglón se lee completo. Luego hay un margen negro, sin texto. Solo al soltar en ese margen se pasa a la siguiente pantalla y se vuelve a mostrar el punto. Si regresas del margen antes de soltar, conservas la pantalla. La última pantalla no se repite. En el menú se ajustan el color del punto y la altura del margen de control. El cambio de altura recalcula cuántas líneas caben.
-5. Repetir en modo Libre (desactivar Autoenfoque en el menú). La franja debe seguir al dedo sin ajustarse a la altura de la línea.
-6. Girar el teléfono y repetir. La posición aproximada del texto en este prototipo no es el marcador persistente del lector final.
-7. Repetir en modo avión. La prueba no necesita un servidor remoto.
+1. Abre **Mis libros → Abrir PDF** y elige un PDF local con texto seleccionable. También puedes usar **Abrir texto de prueba**.
+2. Arrastra el punto para descubrir un renglón a la vez. Toca a la izquierda o derecha para cambiar de pantalla, o suelta en la franja inferior para avanzar. El doble toque abre el menú.
+3. En el último renglón, suelta el dedo para ver **Fin del texto**, el tiempo activo y las palabras por minuto estimadas. **Volver a mis libros** regresa al catálogo.
+4. Un toque en el título muestra sus datos; dos toques vuelven a abrirlo cerca de la última pantalla guardada. Verifica también que el PDF se pueda abrir en modo avión.
 
-La prueba debe hacerse en Android real antes de dar por listo el bloque. Si un doble toque cambia de página o un arrastre corta un renglón, anotar orientación, zona y gesto.
+La app guarda localmente el texto extraído y los datos básicos de lectura, no una copia del PDF original. Las estadísticas se estiman a partir de los renglones que muestra la guía: no todo el tiempo con la app abierta cuenta, y los toques para cambiar de pantalla no suman palabras. La posición y la estimación son aproximadas cuando cambia el tamaño de pantalla.
 
-## Compilación reproducible
+Límites de esta prueba: hasta 35 MB y 500 páginas; sin OCR, EPUB ni PDFs con contraseña. El orden de lectura y la eliminación de encabezados o pies son aproximados en documentos con formato complejo. PDF y catálogo todavía requieren validación en Android físico.
 
-Python 3.12 para desarrollo y Flet 1.1.4 (fijado en pyproject.toml). La herramienta de esta versión descarga o reutiliza el Flutter SDK compatible (3.47.9). Para Android también hacen falta un JDK compatible (Flet eligió JDK 17 en esta prueba), Android SDK y acceso a las fuentes de dependencias de Flet/Flutter/Gradle. Compilación de prueba para ARM64, sin publicar.
+## Compilar y ejecutar pruebas
+
+Usa Python 3.12 o posterior y las versiones fijadas en `pyproject.toml`. Para construir la APK también necesitas el SDK de Android, JDK y el SDK de Flutter compatible con Flet.
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install 'flet[all]==1.1.4'
+python -m pip install 'flet[all]==1.1.4' 'pypdf==7.4.0'
 PYTHONPATH=src python -m unittest discover -s tests -v
-flet build apk --yes --arch arm64-v8a
+flet build apk --yes --arch arm64-v8a --build-number 3 --bundle-id com.mercury.lector_guia_bloque_0
 ```
 
-La compilación de prueba usa archivos ficticios y no requiere claves de producción. Las pruebas de Python cubren geometría, paginación y enlace de callbacks; no sustituyen el reconocimiento táctil del sistema operativo.
-
-## Cambios en v0.1.4
-
-El punto guía acompaña al dedo y permanece en la posición al soltarlo. Al avanzar de página regresa arriba. La máscara siempre es negra; el menú permite probar 90 % (predeterminado), 95 % o 100 %. El margen inferior es negro opaco y el fondo y las letras de la zona de lectura se definen por separado. El prototipo conserva un solo tema visual: los temas adicionales todavía no se implementan.
+El ícono Latido está en `src/assets/icon_android.png`. La compilación local usa una firma de prueba; para actualizar una instalación existente sin desinstalarla, debe coincidir la firma.

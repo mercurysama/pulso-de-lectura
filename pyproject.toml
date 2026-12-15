@@ -1,13 +1,13 @@
 [project]
 name = "lector-guia-bloque-0"
-version = "0.1.4"
+version = "0.2.0"
 requires-python = ">=3.12"
-dependencies = ["flet==1.1.4"]
+dependencies = ["flet==1.1.4", "pypdf==7.4.0"]
 
 [tool.flet]
 org = "com.mercury"
 product = "Pulso de Lectura"
-description = "Prueba de gestos sin libros reales"
+description = "Lector local de PDF con guía por renglón"
 
 [tool.flet.app]
 path = "src"
