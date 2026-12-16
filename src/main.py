@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from time import monotonic
 from books import Library, Reading, words
-from catalog_view import history_panel
+from catalog_view import catalog_panel
 from reader_prefs import Preferences, THEMES, FONTS, MARKERS
 import flet as ft
 import flet.canvas as cv
@@ -607,7 +607,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
                 ]),
                 ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
-                history_panel(library.ordered_items(), open_book, stats_rows),
+                catalog_panel(library.ordered_items(), open_book, stats_rows, library.save,
+                              selected_index=state.get("catalog_tab",0),
+                              on_tab_change=lambda e: state.update(catalog_tab=e.control.selected_index)),
             ])),
             ft.Container(bottom=CATALOG_PLUS_BOTTOM, right=16, content=ft.FloatingActionButton(
                 width=CATALOG_PLUS_SIZE,height=CATALOG_PLUS_SIZE,
