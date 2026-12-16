@@ -33,3 +33,7 @@ bash tools/build_android.sh
 ```
 
 El script aplica el registro para PDF y EPUB a la plantilla oficial Flet verificada. La compilación local usa una firma de prueba: para actualizar una instalación existente sin desinstalarla, debe coincidir. Actualiza el repositorio privado con el código exacto de cada compilación entregada. No subas la APK ni las claves de firma al repositorio.
+
+## Apoyar el proyecto
+
+[Donar por PayPal](https://paypal.me/mercurysama)
