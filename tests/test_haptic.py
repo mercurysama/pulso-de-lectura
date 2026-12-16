@@ -21,7 +21,7 @@ class HapticAdvanceTest(unittest.TestCase):
         return page
 
     def test_tick_once_before_release_and_does_not_advance_on_its_own(self):
-        with patch.object(ft.SafeArea,"update"), patch.object(ft.HapticFeedback,"light_impact") as tick:
+        with patch.object(ft.SafeArea,"update"), patch.object(ft.HapticFeedback,"medium_impact") as tick:
             page = self.build()
             page.root.content.controls[0].content.controls[1].on_click(None)
             self.assertTrue(any(isinstance(service,ft.HapticFeedback) for service in page.services))
@@ -44,7 +44,7 @@ class HapticAdvanceTest(unittest.TestCase):
     def test_last_page_does_not_signal_an_unavailable_next_page(self):
         pdf = sample_pdf([["Último renglón."]])
         selected = [SimpleNamespace(name="Fin.pdf",size=len(pdf),bytes=pdf)]
-        with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",return_value=selected), patch.object(ft.HapticFeedback,"light_impact") as tick:
+        with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",return_value=selected), patch.object(ft.HapticFeedback,"medium_impact") as tick:
             page = self.build()
             asyncio.run(page.root.content.controls[-1].content.on_click(None))
             gesture = page.root.content
@@ -55,7 +55,7 @@ class HapticAdvanceTest(unittest.TestCase):
     def test_last_line_on_release_emits_two_taps_once(self):
         pdf = sample_pdf([["Último renglón."]])
         selected = [SimpleNamespace(name="Fin.pdf",size=len(pdf),bytes=pdf)]
-        with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",return_value=selected), patch.object(ft.HapticFeedback,"light_impact") as tick:
+        with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",return_value=selected), patch.object(ft.HapticFeedback,"medium_impact") as tick:
             page = self.build()
             asyncio.run(page.root.content.controls[-1].content.on_click(None))
             gesture = page.root.content
@@ -71,8 +71,8 @@ class HapticAdvanceTest(unittest.TestCase):
 
     def test_line_feedback_is_distinct_from_page_feedback(self):
         with (patch.object(ft.SafeArea, "update"),
-              patch.object(ft.HapticFeedback, "selection_click") as line_tick,
-              patch.object(ft.HapticFeedback, "light_impact") as page_tick):
+              patch.object(ft.HapticFeedback, "light_impact") as line_tick,
+              patch.object(ft.HapticFeedback, "medium_impact") as page_tick):
             page = self.build()
             page.root.content.controls[0].content.controls[1].on_click(None)
             gesture = page.root.content

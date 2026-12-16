@@ -18,7 +18,8 @@ ACCENT = "#4DD5CF"
 START_Y = TOP + ROW + FINGER
 POINT_RADIUS, POINT_OFFSET, MASK_OPACITY = 9, 12, 90
 
-def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
+def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_multitap=None):
+    multitap = isinstance(page,ft.Page) if enable_multitap is None else enable_multitap
     page.title = "Pulso de Lectura · Prueba"
     page.bgcolor = BG
     page.padding = 0
@@ -46,10 +47,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         return [ft.Text(f"{label}: {value}", size=13) for label,value in reading.stats()]
 
     final_note = ft.Column(tight=True, spacing=2, controls=[])
+    end_position = ft.Column(tight=True,spacing=0,controls=[])
     footer = ft.Container(visible=False, left=18, right=18, bottom=state["margin"] + 4, padding=12, bgcolor=BG,
                           content=ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO, controls=[
                               ft.Text("Fin del texto", size=18),
                               final_note,
+                              end_position,
                               ft.TextButton("Volver a mis libros", on_click=lambda _: show_catalog()),
                           ]))
     hud = cv.Canvas(expand=True, shapes=[])
@@ -125,6 +128,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         footer.top = TOP + state["row"]*len(state["pages"][state["index"]]) + 4
         footer.bottom = state["margin"] + 4
         final_note.controls = stats_rows(meter)
+        end_position.controls = end_navigation() if state["finished"] else []
         if footer.parent is not None:
             footer.update()
 
@@ -168,13 +172,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         if shade.parent is not None:
             shade.update()
 
+    def margin_reserve():
+        return state["margin"] + 210
+
     def size(w, h, update=True):
         anchor = current_anchor() if state["pages"] else 0
         row = max(24, state["font_size"] + 15)
         pages = paginate(record["text"],w,h,state["margin"],font_size=state["font_size"],
                          padding=state["padding"],row_height=row,cell_factor=FONTS[state["font"]][1])
         if h >= 300:
-            capacity = max(1,int((h-TOP-252)//row))
+            capacity = max(1,int((h-TOP-max(276,margin_reserve()))//row))
             if len(pages[-1]) > capacity:
                 pages[-1:] = [pages[-1][:-capacity],pages[-1][-capacity:]]
         index, line = resolve_anchor(pages,anchor)
@@ -199,14 +206,14 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     async def next_page_tick():
         try:
-            await haptic.light_impact()
+            await haptic.medium_impact()
         except Exception:
             # Haptics may be disabled or unavailable; reading must still work.
             pass
 
     async def line_tick():
         try:
-            await haptic.selection_click()
+            await haptic.light_impact()
         except Exception:
             pass
 
@@ -215,7 +222,26 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         await asyncio.sleep(0.15)
         await next_page_tick()
 
+    def pan_down(e):
+        # The control strip advances only when a drag has come from the text.
+        # An Android swipe starting there belongs to the system, not the reader.
+        state["edge_pan"] = in_control_margin(e.local_position.y,state["height"],state["margin"])
+        state["pan_previous"] = (state["finger"],state["point"])
+
+    def pan_cancel(_):
+        previous = state.pop("pan_previous",None)
+        moved = state["dragging"] or state.get("pan_line") is not None
+        state.update(edge_pan=False, dragging=False, pan_line=None, reached_last=False, margin_feedback=False)
+        meter.current = None
+        if previous is not None and moved:
+            state["finger"],state["point"] = previous
+            paint_mask()
+
     def pan_start(e):
+        if state.get("edge_pan") or ("pan_previous" not in state and
+                in_control_margin(e.local_position.y,state["height"],state["margin"])):
+            state["edge_pan"] = True
+            return
         state["reached_last"] = False
         state["margin_feedback"] = False
         y = e.local_position.y
@@ -223,7 +249,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         follow(e)
 
     def pan_update(e):
-        if not state["menu"] and not state["finished"]:
+        if not state.get("edge_pan") and not state["menu"] and not state["finished"]:
             state["dragging"] = True
             y = e.local_position.y
             track(y)
@@ -249,6 +275,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         redraw()
 
     def pan_end(_):
+        state.pop("pan_previous",None)
+        if state.pop("edge_pan",False):
+            return
         was_dragging = state["dragging"]
         state["dragging"] = False
         state["pan_line"] = None
@@ -273,11 +302,69 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
                         page.pop_dialog()
                         show_catalog()
                     page.show_dialog(ft.AlertDialog(title=ft.Text("Fin del texto"),
-                        content=ft.Column(tight=True, scroll=ft.ScrollMode.AUTO, controls=stats_rows(meter)), actions=[ft.TextButton("Volver a mis libros",on_click=leave)]))
+                        content=ft.Column(tight=True,scroll=ft.ScrollMode.AUTO,
+                            controls=stats_rows(meter)+end_navigation(close_dialog=True)),
+                        actions=[ft.TextButton("Volver a mis libros",on_click=leave)]))
             elif at_margin and state["index"]+1 < len(state["pages"]):
                 state["index"] += 1
                 start_page()
             persist()
+
+    tap_group = []
+    tap_token = 0
+
+    def invalidate_taps():
+        nonlocal tap_token
+        tap_group.clear()
+        tap_token += 1
+
+    def reading_pan_start(e):
+        invalidate_taps()
+        pan_start(e)
+
+    def deliver_taps(group):
+        from types import SimpleNamespace
+        (x,y), _, context = group[-1]
+        if state["menu"] or state["catalog"] or context != (id(record),state["index"]):
+            return
+        pos = ft.Offset(x,y)
+        if len(group) == 1:
+            tap(SimpleNamespace(local_position=pos))
+        elif len(group) == 2:
+            double_tap(None)
+        elif len(group) == 3:
+            bookmark_here(pos)
+
+    async def settle_taps(token):
+        await asyncio.sleep(.3)
+        if token == tap_token and tap_group:
+            group = tuple(tap_group)
+            invalidate_taps()
+            deliver_taps(group)
+
+    async def collect_tap(e):
+        nonlocal tap_token
+        pos = e.local_position
+        if state["menu"] or state["catalog"] or in_control_margin(pos.y,state["height"],state["margin"]):
+            invalidate_taps()
+            return
+        now = monotonic()
+        if tap_group:
+            (x,y), last, _ = tap_group[-1]
+            if now-last >= .3 or (pos.x-x)**2+(pos.y-y)**2 > 36**2:
+                group = tuple(tap_group)
+                invalidate_taps()
+                deliver_taps(group)
+                if state["menu"] or state["catalog"]:
+                    return
+        tap_group.append(((pos.x,pos.y),now,(id(record),state["index"])))
+        tap_token += 1
+        if len(tap_group) == 3:
+            group = tuple(tap_group)
+            invalidate_taps()
+            deliver_taps(group)
+        else:
+            page.run_task(settle_taps,tap_token)
 
     def tap(e):
         if not state["menu"] and not state["finished"]:
@@ -285,6 +372,77 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             state["index"] = next_page(state["index"],len(state["pages"]),e.local_position.x,state["width"])
             start_page()
             persist()
+
+    def jump(index, row=0):
+        invalidate_taps()
+        meter.current = None
+        index = max(0,min(len(state["pages"])-1,index))
+        state.update(index=index,finished=False,point=None,dragging=False,
+                     reached_last=False,pan_line=None,edge_pan=False)
+        state["finger"] = last_line_finger_y(row+1,state["row"])
+        redraw()
+        persist()
+
+    def page_slider(close_dialog=False):
+        total = len(state["pages"])
+        label = ft.Text(f'Posición  ·  Pág. {state["index"]+1}/{total}',size=12)
+        def preview(e):
+            label.value = f'Posición  ·  Pág. {round(e.control.value)}/{total}'
+            if label.parent is not None:
+                label.update()
+        def choose(e):
+            if state["menu"]:
+                close_menu()
+            elif close_dialog:
+                page.pop_dialog()
+            jump(round(e.control.value)-1)
+        return ft.Column(tight=True,spacing=0,controls=[label,
+            ft.Slider(min=1,max=max(2,total),value=state["index"]+1,disabled=total<2,
+                      label="Pág. {value}",on_change=preview,on_change_end=choose)])
+
+    def end_navigation(close_dialog=False):
+        if len(state["pages"]) > 1:
+            return [page_slider(close_dialog)]
+        def reread(_):
+            if close_dialog:
+                page.pop_dialog()
+            jump(0)
+        return [ft.TextButton("Releer",on_click=reread)]
+
+    def bookmark_here(pos):
+        if state["catalog"] or state["menu"] or not (
+            TOP <= pos.y < min(state["height"]-state["margin"],
+                              TOP+state["row"]*len(state["pages"][state["index"]]))):
+            return
+        anchor = current_anchor()
+        marks = record.setdefault("bookmarks",[])
+        if anchor in marks:
+            message = "Este renglón ya tiene marcador"
+        elif len(marks) >= 500:
+            message = "Límite de marcadores alcanzado"
+        else:
+            marks.append(anchor)
+            persist()
+            message = "Marcador guardado"
+        if isinstance(page,ft.Page):
+            page.show_dialog(ft.SnackBar(content=ft.Text(message),duration=1200))
+
+    def jump_to_anchor(anchor):
+        close_menu()
+        jump(*resolve_anchor(state["pages"],anchor))
+
+    def bookmark_controls():
+        if state["catalog"]:
+            return [ft.Text("Abre un libro para ver sus marcadores.")]
+        controls = [ft.Text("Toca tres veces el texto para guardar el renglón visible.",size=12)]
+        marks = sorted(set(a for a in record.get("bookmarks",[]) if type(a) is int and a >= 0))
+        if not marks:
+            controls.append(ft.Text("Todavía no hay marcadores.",size=12))
+        for anchor in marks:
+            idx,row = resolve_anchor(state["pages"],anchor)
+            excerpt = state["pages"][idx][row].strip() if state["pages"][idx] else ""
+            controls.append(ft.TextButton(f"Pág. {idx+1} · {excerpt}",on_click=lambda _,a=anchor: jump_to_anchor(a)))
+        return controls
 
     def dismissed(_=None):
         state["menu"] = False
@@ -308,11 +466,24 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         else:
             paint_mask()
 
-    def restart(_):
-        state["index"] = 0
+    async def exit_app(_):
+        if not state["catalog"]:
+            persist()
         close_menu()
-        start_page()
-        persist()
+        if getattr(page,"platform",None) == ft.PagePlatform.ANDROID and storage:
+            from tempfile import NamedTemporaryFile
+            temp = None
+            try:
+                root = Path(storage)
+                with NamedTemporaryFile(prefix=".pulso-exit-",dir=root,delete=False) as request:
+                    temp = Path(request.name)
+                temp.replace(root/".pulso-exit")
+            except OSError:
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
+                page.show_dialog(ft.SnackBar(ft.Text("No se pudo salir. Usa el gesto de Android.")))
+        else:
+            await page.window.close()
 
     def double_tap(_):
         if state["menu"]:
@@ -332,13 +503,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         def body(*controls):
             return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
-        tabs = ft.Tabs(length=4,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
-            ft.TabBar(tabs=[ft.Tab(label=name) for name in ("Máscara","Temas","Texto","Inicio")]),
+        tabs = ft.Tabs(length=5,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+            ft.TabBar(scrollable=True,label_padding=8,label_text_style=ft.TextStyle(size=12),
+                unselected_label_text_style=ft.TextStyle(size=12),
+                tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio")]),
             ft.TabBarView(expand=True,controls=[
                 body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                      dropdown("Color del punto","marker",MARKERS),
                      ft.Text("Altura del margen de control"),slider("margin",MIN_MARGIN,MAX_MARGIN,12,"dp",True),
                      ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%")),
+                body(*bookmark_controls()),
                 body(dropdown("Tema de lectura","theme",THEMES,redraw_text=True),
                      ft.Text("El tema solo cambia el área del texto.")),
                 body(dropdown("Tipografía","font",FONTS,reflow=True),
@@ -349,24 +523,28 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
                      ft.Text("Si lo desactivas, Pulso abre en Mis libros.")),
             ]),
         ]))
+        panel = ft.Container(expand=True,bgcolor="#212931",border_radius=12,padding=6,content=tabs)
+        settings = ft.Column(spacing=8,controls=([page_slider()] if not state["catalog"] else [])+[panel])
         page.show_dialog(ft.AlertDialog(
-            modal=True,on_dismiss=dismissed,title=ft.Text("Ajustes de lectura"),
-            content=ft.Container(width=430,height=max(96,min(360,state["height"]-205)),
-                                 content=tabs),
+            modal=True,on_dismiss=dismissed,title=ft.Text("Ajustes de lectura",size=18),
+            content=ft.Container(width=430,height=max(145,min(420,state["height"]-180)),
+                                 content=settings),
             actions=([ft.TextButton("Listo",on_click=close_menu)] if state["catalog"] else [
-                ft.TextButton("Volver al inicio",on_click=restart),
                 ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())),
+                ft.TextButton("Salir de Pulso",on_click=exit_app),
                 ft.TextButton("Seguir leyendo",on_click=close_menu),
             ]),
         ))
 
     picker = ft.FilePicker()
-    gesture = ft.GestureDetector(expand=True, content=layer, drag_interval=16, on_pan_start=pan_start,
-        on_pan_update=pan_update, on_pan_end=pan_end, on_tap_up=tap, on_double_tap=double_tap)
+    gesture = ft.GestureDetector(expand=True, content=layer, drag_interval=16, on_pan_down=pan_down, on_pan_cancel=pan_cancel, on_pan_start=reading_pan_start,
+        on_pan_update=pan_update, on_pan_end=pan_end, on_tap_up=collect_tap if multitap else tap,
+        on_double_tap=None if multitap else double_tap)
     safe = ft.SafeArea(expand=True, content=gesture)
 
     def open_book(key=None, remember=True):
         nonlocal record, meter, session_elapsed, session_started
+        invalidate_taps()
         if key and remember:
             library.mark_opened(key)
         record = library.books[key] if key else {"title":"Texto de prueba","text":SAMPLE}
@@ -418,6 +596,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def show_catalog():
         state["catalog"] = True
+        invalidate_taps()
         sync_session()
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
             ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[

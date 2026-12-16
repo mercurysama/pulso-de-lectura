@@ -1,3 +1,4 @@
+from test_flet_binding import settings_tabs
 import json
 import os
 import tempfile
@@ -62,7 +63,7 @@ class ReopenTest(unittest.TestCase):
         settings.on_click(None)
         dialog = page.dialog
         self.assertEqual([a.content for a in dialog.actions],["Listo"])
-        toggle = dialog.content.content.content.controls[1].controls[3].content.controls[0]
+        toggle = settings_tabs(dialog).content.controls[1].controls[4].content.controls[0]
         self.assertFalse(toggle.value)
         toggle.value = True
         toggle.on_change(SimpleNamespace(control=toggle))

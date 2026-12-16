@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.os.FileObserver
 import android.provider.OpenableColumns
 import android.view.View
 import android.view.WindowInsets
@@ -22,10 +23,13 @@ import java.util.concurrent.TimeUnit
 class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val MAX_BYTES = 35L * 1024L * 1024L
+        private const val EXIT_MARKER = ".pulso-exit"
         private val executor = ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4)
         )
     }
+
+    private var exitObserver: FileObserver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +41,33 @@ class MainActivity : FlutterFragmentActivity() {
         // Flutter restores its system UI settings during super.onPostResume().
         super.onPostResume()
         enterImmersiveMode()
+        startWatchingForExit()
+    }
+
+    override fun onPause() {
+        exitObserver?.stopWatching()
+        exitObserver = null
+        super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startWatchingForExit() {
+        if (exitObserver != null) return
+        // Same app-private directory as FLET_APP_STORAGE_DATA.
+        val root = File(filesDir, "data")
+        if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) return
+        val marker = File(root, EXIT_MARKER)
+        // Discard requests left over from a process that stopped watching.
+        marker.delete()
+        exitObserver = object : FileObserver(root.absolutePath, FileObserver.MOVED_TO) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path != EXIT_MARKER || (event and FileObserver.MOVED_TO) == 0) return
+                runOnUiThread {
+                    if (exitObserver !== this || isFinishing || isDestroyed) return@runOnUiThread
+                    if (marker.delete()) finish()
+                }
+            }
+        }.also { it.startWatching() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

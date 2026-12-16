@@ -18,6 +18,9 @@ class PageFake:
 def at(x,y):
     return SimpleNamespace(local_position=ft.Offset(x,y))
 
+def settings_tabs(dialog):
+    return dialog.content.content.controls[-1].content
+
 class FletBindingTest(unittest.TestCase):
     def setUp(self):
         self.page = PageFake()
@@ -90,7 +93,7 @@ class FletBindingTest(unittest.TestCase):
     def test_black_mask_opacity_does_not_change_margin(self):
         self.assertEqual(self.mask.shapes[0].paint.color,ft.Colors.with_opacity(.90,ft.Colors.BLACK))
         self.gesture.on_double_tap(None)
-        knob=next(c for c in self.page.dialog.content.content.content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider) and c.min==90)
+        knob=next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider) and c.min==90)
         knob.value=95
         knob.on_change_end(SimpleNamespace(control=knob))
         self.page.dialog.actions[-1].on_click(None)
@@ -100,7 +103,7 @@ class FletBindingTest(unittest.TestCase):
         self.assertIsInstance(self.mask.shapes[-1], cv.Circle)
     def test_margin_setting_reflows_and_moves_trigger(self):
         self.gesture.on_double_tap(None)
-        slider = next(c for c in self.page.dialog.content.content.content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
+        slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
         self.page.dialog.actions[-1].on_click(None)
@@ -110,17 +113,17 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual(len(self.mask.shapes),4)
     def test_real_tabs_themes_do_not_recolor_mask(self):
         self.gesture.on_double_tap(None)
-        tabs = self.page.dialog.content.content
+        tabs = settings_tabs(self.page.dialog)
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Temas","Texto","Inicio"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio"])
         view = tabs.content.controls[1]
-        theme = view.controls[1].content.controls[0]
+        theme = view.controls[2].content.controls[0]
         theme.value = "Noche cálida"
         theme.on_select(SimpleNamespace(control=theme))
         self.assertEqual(self.gesture.content.controls[0].bgcolor,"#201815")
         self.assertEqual(self.text.shapes[0].style.color,"#F0D3AB")
         self.assertEqual(self.mask.shapes[-2].paint.color,ft.Colors.BLACK)
-        size = next(c for c in view.controls[2].content.controls if isinstance(c,ft.Slider))
+        size = next(c for c in view.controls[3].content.controls if isinstance(c,ft.Slider))
         size.value=24
         size.on_change_end(SimpleNamespace(control=size))
         self.assertEqual(self.text.shapes[0].style.size,24)
@@ -138,7 +141,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_tap_up(at(300,100))
         self.assertRegex(info.shapes[2].value, r"^Pág. 2/\d+$")
         self.gesture.on_double_tap(None)
-        slider = next(c for c in self.page.dialog.content.content.content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
+        slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
         self.assertEqual([item.y for item in info.shapes], [604, 604, 604])

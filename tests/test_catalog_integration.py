@@ -1,3 +1,4 @@
+from test_flet_binding import settings_tabs
 import asyncio
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -58,7 +59,7 @@ class CatalogIntegrationTest(unittest.TestCase):
             return page
 
         def mask_sliders(page):
-            mask = page.dialog.content.content.content.controls[1].controls[0]
+            mask = settings_tabs(page.dialog).content.controls[1].controls[0]
             return [el for el in mask.content.controls if isinstance(el, ft.Slider)]
 
         with TemporaryDirectory() as directory, patch.dict("os.environ", {"FLET_APP_STORAGE_DATA":directory}), patch.object(ft.SafeArea,"update"):
