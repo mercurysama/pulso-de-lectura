@@ -160,6 +160,14 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual(self.text.shapes[0].style.size,24)
         self.assertEqual(self.mask.shapes[1].y-self.mask.shapes[0].height,39)
 
+    def test_catalog_header_names_pulso_and_library(self):
+        page = PageFake()
+        page.services = []
+        with patch.object(ft.SafeArea, "update", lambda _: None):
+            main(page, start_in_catalog=True)
+        header = page.root.content.controls[0].content.controls[0].controls[0]
+        self.assertEqual([label.value for label in header.controls], ["Pulso de Lectura", "Biblioteca"])
+
     def test_about_shows_the_same_version_as_the_apk_build(self):
         import tomllib
         from pathlib import Path

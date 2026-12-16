@@ -499,7 +499,10 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
             ft.Container(padding=ft.Padding(20,20,20,bottom), content=ft.Column(expand=True, controls=[
                 ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                    ft.Text("Mis libros", size=24),
+                    ft.Column(expand=True, tight=True, spacing=2, controls=[
+                        ft.Text("Pulso de Lectura", size=24, weight=ft.FontWeight.W_600),
+                        ft.Text("Biblioteca", size=13, color="#A3ADB5"),
+                    ]),
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
                 ]),
                 ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
