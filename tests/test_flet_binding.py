@@ -160,6 +160,23 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual(self.text.shapes[0].style.size,24)
         self.assertEqual(self.mask.shapes[1].y-self.mask.shapes[0].height,39)
 
+    def test_tomato_tap_pauses_resumes_without_moving_screen(self):
+        info = self.gesture.content.controls[-2].content
+        self.assertEqual(len(info.shapes),3)
+        self.gesture.on_double_tap(None)
+        switch = settings_tabs(self.page.dialog).content.controls[1].controls[5].content.controls[0]
+        self.assertFalse(switch.value)
+        switch.value = True
+        switch.on_change(SimpleNamespace(control=switch))
+        next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
+        before = self.current_text()
+        self.gesture.on_tap_up(at(214,624))
+        self.assertTrue(any(isinstance(s,cv.Rect) and s.paint.color == "#F0F2F5" for s in info.shapes))
+        self.assertEqual(self.current_text(),before)
+        self.gesture.on_tap_up(at(214,624))
+        self.assertFalse(any(isinstance(s,cv.Rect) and s.paint.color == "#F0F2F5" for s in info.shapes))
+        self.assertEqual(self.current_text(),before)
+
     def test_footer_stays_inside_the_adjustable_control_strip(self):
         pointer = self.gesture.content.controls[-2]
         self.assertIsInstance(pointer, ft.TransparentPointer)

@@ -11,7 +11,7 @@ from pomodoro import Pomodoro
 from document_intake import DocumentIntake, has_pending_document
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
-                         end_panel, settings_dialog, stats_rows, update_end_panel)
+                         end_panel, settings_dialog, stats_rows, tomato_hit, update_end_panel)
 import flet as ft
 import flet.canvas as cv
 from reader import (ROW, TOP, FINGER, MARGIN,
@@ -64,8 +64,14 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         sync_session()
         if not state["catalog"]:
             seconds = session.seconds(monotonic())
-            timer = (pomodoro.progress(seconds,state["focus_minutes"],state["break_minutes"])
-                     if state["pomodoro"] else None)
+            timer = None
+            if state["pomodoro"]:
+                fill, resting = pomodoro.progress(seconds,state["focus_minutes"],state["break_minutes"])
+                previous = state.get("pomodoro_resting")
+                state["pomodoro_resting"] = resting
+                if previous is not None and resting != previous and haptic is not None:
+                    page.run_task(pomodoro_tick)
+                timer = fill, resting, pomodoro.paused
             draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer)
 
     async def refresh_hud():
@@ -152,6 +158,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             await haptic.light_impact()
         except Exception:
             pass
+
+    async def pomodoro_tick():
+        await next_page_tick()
+        await asyncio.sleep(0.14)
+        await line_tick()
 
     async def end_of_book_ticks():
         await next_page_tick()
@@ -266,8 +277,19 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         if action:
             deliver_taps(action)
 
+    def toggle_tomato(pos):
+        if (state["pomodoro"] and not (state["menu"] or state["catalog"] or state["finished"])
+                and tomato_hit(pos.x,pos.y,state["width"],state["height"],state["margin"])):
+            pomodoro.toggle(session.seconds(monotonic()))
+            update_hud()
+            return True
+        return False
+
     async def collect_tap(e):
         pos = e.local_position
+        if toggle_tomato(pos):
+            invalidate_taps()
+            return
         if state["menu"] or state["catalog"] or outside_reader(pos):
             invalidate_taps()
             return
@@ -284,6 +306,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             page.run_task(settle_taps,token)
 
     def tap(e):
+        if toggle_tomato(e.local_position):
+            return
         if not state["menu"] and not state["finished"] and not outside_reader(e.local_position):
             meter.current = None
             state["index"] = next_page(state["index"],len(state["pages"]),e.local_position.x,state["width"])
@@ -376,6 +400,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         old_line = line_index(state["finger"]) if key == "snap" and not state["catalog"] else None
         if key in {"pomodoro","focus_minutes","break_minutes"} and state[key] != value:
             pomodoro.reset(session.seconds(monotonic()))
+            state.pop("pomodoro_resting",None)
         state[key] = value
         prefs.save(state)
         state.update(prefs.values)
@@ -438,6 +463,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         state.update(catalog=False, pages=[], index=0, finished=False)
         session.reset()
         pomodoro.reset()
+        state.pop("pomodoro_resting",None)
         size(state["width"],state["height"],update=False)
         if isinstance(record.get("anchor"),int):
             state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))

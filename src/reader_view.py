@@ -88,7 +88,16 @@ TOMATO_ROWS = (
 )
 
 
-def tomato_shapes(x, y, fill, resting):
+def tomato_center(width, height, margin):
+    return width / 2 + 34, height - margin / 2
+
+
+def tomato_hit(x, y, width, height, margin):
+    cx, _ = tomato_center(width, height, margin)
+    return abs(x - cx) <= 20 and height - margin <= y <= height
+
+
+def tomato_shapes(x, y, fill, resting, paused=False):
     left, top = x - 7, y - 5
     live = "#8AC47B" if resting else "#F07870"
     base = ft.Paint(color="#6A4D4C")
@@ -106,6 +115,10 @@ def tomato_shapes(x, y, fill, resting):
         if filled > 0:
             result.append(cv.Rect(x=left+start+1,y=top+i+1-filled,
                                   width=width-2,height=filled,paint=active))
+    if paused:
+        for offset in (-3, 1):
+            result.append(cv.Rect(x=x+offset,y=y-2,width=2,height=5,
+                                  paint=ft.Paint(color="#F0F2F5")))
     return result
 
 
@@ -119,7 +132,7 @@ def draw_hud(hud, state, seconds, local_time, timer=None):
     items = [cv.Text(x=x, y=y, value=value, style=HUD_STYLE, alignment=align, max_lines=1)
              for x, value, align in values]
     if timer:
-        items.extend(tomato_shapes(state["width"]/2 + 34, y, *timer))
+        items.extend(tomato_shapes(*tomato_center(state["width"],state["height"],state["margin"]), *timer))
     if items != hud.shapes:
         hud.shapes = items
         if hud.parent is not None:
@@ -160,7 +173,7 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                  ft.Text("Si lo desactivas, Pulso abre en Mis libros.")),
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),
-                 ft.Text("El tomate se vacía con el tiempo: rojo para leer, verde para descansar. Se pausa fuera del lector."),
+                 ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Pulso vibra al cambiar de fase."),
                  ft.Text("Minutos de lectura"),slider("focus_minutes",1,60,59,"min"),
                  ft.Text("Minutos de descanso"),slider("break_minutes",1,30,29,"min")),
         ]),

@@ -2,7 +2,7 @@ import unittest
 
 from pomodoro import Pomodoro
 from reader_prefs import validate
-from reader_view import tomato_shapes
+from reader_view import tomato_hit, tomato_shapes
 
 
 class PomodoroTests(unittest.TestCase):
@@ -10,11 +10,26 @@ class PomodoroTests(unittest.TestCase):
         timer = Pomodoro()
         self.assertEqual(timer.progress(0,25,5), (1,False))
         self.assertEqual(timer.progress(750,25,5), (.5,False))
-        self.assertEqual(timer.progress(1500,25,5), (1,True))
+        self.assertEqual(timer.progress(1500,25,5), (0,True))
         self.assertEqual(timer.progress(1650,25,5), (.5,True))
         self.assertEqual(timer.progress(1800,25,5), (1,False))
         timer.reset(900)
         self.assertEqual(timer.progress(900,1,1), (1,False))
+
+    def test_pause_does_not_consume_remaining_time(self):
+        timer = Pomodoro()
+        timer.toggle(15)
+        self.assertTrue(timer.paused)
+        self.assertEqual(timer.progress(90,1,1), (.75,False))
+        timer.toggle(90)
+        self.assertFalse(timer.paused)
+        self.assertEqual(timer.progress(135,1,1), (0,True))
+        self.assertEqual(timer.progress(165,1,1), (.5,True))
+
+    def test_hud_hit_target_does_not_consume_paging_taps(self):
+        self.assertTrue(tomato_hit(214,624,360,640,32))
+        self.assertFalse(tomato_hit(180,624,360,640,32))
+        self.assertFalse(tomato_hit(214,600,360,640,32))
 
     def test_off_for_older_settings_and_duration_validation(self):
         cfg = validate({"theme":"Azul","focus_minutes":0})
