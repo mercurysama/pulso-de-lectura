@@ -33,7 +33,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     state.update(prefs.values, row=ROW)
     record = {"title":"Texto de prueba", "text":SAMPLE}
     meter = Reading(record)
-    state.update(catalog=False, finished=False, reached_last=False)
+    state.update(catalog=False, finished=False, reached_last=False, margin_feedback=False)
     sheet = cv.Canvas(expand=True, shapes=[])
     shade = cv.Canvas(expand=True, shapes=[])
     layer = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
@@ -147,8 +147,18 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             state["point"] = (e.local_position.x, e.local_position.y + POINT_OFFSET)
             paint_mask()
 
+    haptic = ft.HapticFeedback() if start_in_catalog else None
+
+    async def next_page_tick():
+        try:
+            await haptic.light_impact()
+        except Exception:
+            # Haptics may be disabled or unavailable; reading must still work.
+            pass
+
     def pan_start(e):
         state["reached_last"] = False
+        state["margin_feedback"] = False
         follow(e)
 
     def pan_update(e):
@@ -156,9 +166,14 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             state["dragging"] = True
             y = e.local_position.y
             track(y)
-            if not in_control_margin(y,state["height"],state["margin"]) and line_index(y) == len(state["pages"][state["index"]])-1:
+            at_margin = in_control_margin(y,state["height"],state["margin"])
+            if not at_margin and line_index(y) == len(state["pages"][state["index"]])-1:
                 state["reached_last"] = True
             follow(e)
+            if (at_margin and state["index"] < len(state["pages"])-1
+                    and not state["margin_feedback"] and haptic is not None):
+                state["margin_feedback"] = True
+                page.run_task(next_page_tick)
 
     def start_page():
         state.update(finger=last_line_finger_y(1,state["row"]), point=None, dragging=False, finished=False)
@@ -169,6 +184,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         state["dragging"] = False
         reached_last = state["reached_last"]
         state["reached_last"] = False
+        state["margin_feedback"] = False
         line_count = len(state["pages"][state["index"]])
         if not state["menu"] and not state["finished"] and was_dragging:
             meter.observe(None,0,monotonic())
@@ -334,7 +350,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     size(page.width or 360, page.height or 640, update=False)
     redraw()
     if start_in_catalog:
-        page.services.append(picker)
+        page.services.extend([picker,haptic])
     page.add(safe)
     if start_in_catalog:
         show_catalog()
