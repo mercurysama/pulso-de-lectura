@@ -40,7 +40,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         self.assertIsNotNone(self.page.dialog)
         self.assertEqual(self.current_text(),before)
-        self.page.dialog.actions[-1].on_click(None)
+        next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
         self.gesture.on_tap_up(at(330,80))
         self.assertNotEqual(self.current_text(),before)
         self.gesture.on_tap_up(at(40,80))
@@ -96,7 +96,7 @@ class FletBindingTest(unittest.TestCase):
         knob=next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider) and c.min==90)
         knob.value=95
         knob.on_change_end(SimpleNamespace(control=knob))
-        self.page.dialog.actions[-1].on_click(None)
+        next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
         self.assertEqual(self.mask.shapes[0].paint.color,ft.Colors.with_opacity(.95,ft.Colors.BLACK))
         self.gesture.on_pan_update(at(180,630))
         self.assertEqual(self.mask.shapes[0].paint.color,ft.Colors.BLACK)
@@ -106,7 +106,7 @@ class FletBindingTest(unittest.TestCase):
         slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
-        self.page.dialog.actions[-1].on_click(None)
+        next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
         self.gesture.on_pan_update(at(40,575))
         self.assertEqual(len(self.mask.shapes),2)
         self.gesture.on_pan_update(at(40,567))

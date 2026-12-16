@@ -530,9 +530,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             content=ft.Container(width=430,height=max(145,min(420,state["height"]-180)),
                                  content=settings),
             actions=([ft.TextButton("Listo",on_click=close_menu)] if state["catalog"] else [
-                ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())),
-                ft.TextButton("Salir de Pulso",on_click=exit_app),
                 ft.TextButton("Seguir leyendo",on_click=close_menu),
+                ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())),
+                ft.TextButton("Salir",on_click=exit_app),
             ]),
         ))
 

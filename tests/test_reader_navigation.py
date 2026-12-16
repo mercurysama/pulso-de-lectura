@@ -64,7 +64,7 @@ class ReaderNavigationTest(unittest.TestCase):
         page, reader, layers = self.app()
         reader.on_double_tap(None)
         slider = page.dialog.content.content.controls[0].controls[1]
-        self.assertNotIn("Volver al inicio",[a.content for a in page.dialog.actions])
+        self.assertEqual([a.content for a in page.dialog.actions],["Seguir leyendo","Mis libros","Salir"])
         slider.value = slider.max
         slider.on_change_end(SimpleNamespace(control=slider))
         self.assertIsNone(page.dialog)
@@ -107,7 +107,7 @@ class ReaderNavigationTest(unittest.TestCase):
                 await reader.on_tap_up(at(175,45))
             await settle()
             self.assertIsNotNone(page.dialog)
-            page.dialog.actions[-1].on_click(None)
+            next(a for a in page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
             for _ in range(3):
                 await reader.on_tap_up(at(175,45))
             self.assertIsNone(page.dialog)
@@ -132,7 +132,7 @@ class ReaderNavigationTest(unittest.TestCase):
         page.platform = ft.PagePlatform.ANDROID
         reader.on_tap_up(at(300,80))
         reader.on_double_tap(None)
-        leave = next(a for a in page.dialog.actions if a.content == "Salir de Pulso")
+        leave = next(a for a in page.dialog.actions if a.content == "Salir")
         asyncio.run(leave.on_click(None))
         self.assertIsNone(page.dialog)
         self.assertTrue((self.root/".pulso-exit").is_file())
