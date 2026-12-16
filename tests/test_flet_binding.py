@@ -146,7 +146,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         tabs = settings_tabs(self.page.dialog)
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro","Acerca de"])
         view = tabs.content.controls[1]
         theme = view.controls[2].content.controls[0]
         theme.value = "Noche cálida"
@@ -159,6 +159,17 @@ class FletBindingTest(unittest.TestCase):
         size.on_change_end(SimpleNamespace(control=size))
         self.assertEqual(self.text.shapes[0].style.size,24)
         self.assertEqual(self.mask.shapes[1].y-self.mask.shapes[0].height,39)
+
+    def test_about_shows_the_same_version_as_the_apk_build(self):
+        import tomllib
+        from pathlib import Path
+        self.gesture.on_double_tap(None)
+        tabs = settings_tabs(self.page.dialog)
+        self.assertEqual(tabs.content.controls[0].tabs[-1].label, "Acerca de")
+        config = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        version = tomllib.loads(config.read_text(encoding="utf-8"))["project"]["version"]
+        about = tabs.content.controls[1].controls[-1].content.controls
+        self.assertIn(f"Versión {version}", [line.value for line in about])
 
     def test_tomato_tap_pauses_resumes_without_moving_screen(self):
         info = self.gesture.content.controls[-2].content

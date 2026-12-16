@@ -3,6 +3,7 @@ import flet as ft
 import flet.canvas as cv
 
 from reader import TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
+from pulso_version import VERSION
 from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, THEMES
 
 POINT_RADIUS = 9
@@ -153,10 +154,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
     def body(*controls):
         return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
-    tabs = ft.Tabs(length=6,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+    tabs = ft.Tabs(length=7,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
         ft.TabBar(scrollable=True,label_padding=8,label_text_style=ft.TextStyle(size=12),
             unselected_label_text_style=ft.TextStyle(size=12),
-            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro")]),
+            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro","Acerca de")]),
         ft.TabBarView(expand=True,controls=[
             body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                  dropdown("Color del punto","marker",MARKERS),
@@ -179,6 +180,9 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                  ft.Text("Bloques de lectura antes del descanso largo"),slider("focus_blocks",2,8,6,""),
                  ft.Text("Minutos de descanso largo"),slider("long_break_minutes",1,60,59,"min"),
                  dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS)),
+            body(ft.Text("Pulso de Lectura",size=18),
+                 ft.Text(f"Versión {VERSION}",size=14,selectable=True),
+                 ft.Text("Lector para PDF y EPUB con guía por renglón.")),
         ]),
     ]))
     panel = ft.Container(expand=True,bgcolor="#212931",border_radius=12,padding=6,content=tabs)
