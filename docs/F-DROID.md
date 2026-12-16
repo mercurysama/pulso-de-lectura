@@ -4,7 +4,7 @@
 
 ## Antes de enviar al catálogo principal
 
-1. **Fuente y licencias.** Con autorización, publicar el código real (preferiblemente preparar un espejo revisado antes de exponer el historial privado) y etiquetar el commit de la compilación evaluada. Elegir y añadir una licencia libre aprobada por el titular; no aparecieron `LICENSE` ni `COPYING` en la base 0.3.8. Inventariar derechos de la imagen Latido, fuentes DejaVu, textos incluidos, capturas y dependencias; conservar los avisos y licencias de redistribución. Usar libros y datos sintéticos en las capturas. Verificar el requisito de seis meses de desarrollo público o una excepción aplicable (por ejemplo, usuarios demostrados), sin dar por cumplida la elegibilidad.
+1. **Fuente y licencias.** Con autorización, publicar el código real (preferiblemente preparar un espejo revisado antes de exponer el historial privado) y etiquetar el commit de la compilación evaluada. El código propio usa [Apache-2.0](../LICENSE); esta licencia no sustituye los permisos ni los avisos de los recursos externos. Inventariar derechos de la imagen Latido, fuentes DejaVu, textos incluidos, capturas y dependencias; conservar los avisos y licencias de redistribución. Usar libros y datos sintéticos en las capturas. Verificar el requisito de seis meses de desarrollo público o una excepción aplicable (por ejemplo, usuarios demostrados), sin dar por cumplida la elegibilidad.
 2. **Compilación limpia y escaneo.** Documentar SDK/JDK/Flutter, Flet 1.1.4, pypdf 7.4.0 y las dependencias transitivas Android/Dart/Python con versión, origen, licencia y huella, empezando por el CPython para Android ARM64 que Serious Python descarga y empaca. La excepción del SDK oficial de Flutter no cubre automáticamente ese runtime. Confirmar la procedencia y reproducibilidad de la plantilla Flet fijada por hash y del runtime; demostrar compilación desde cero sin caché particular, escanear con `fdroid scanner` y compilar con `fdroid build` en entorno limpio. No marcar excepciones de escáner para esconder hallazgos. Que el APK local compile no demuestra aceptación ni reproducibilidad.
 3. **Firma y datos.** El APK privado actual y la versión F-Droid podrían tener firmas que Android no permite cruzar. Elegir firma y estrategia de distribución antes de enviar. Probar un flujo local de exportación y restauración de `books.json` (incluye texto extraído, progreso, marcadores y favoritos) y `reader-settings.json` con un EPUB desechable; un export contiene texto de libros y debe tratarse como privado. No pedir que se desinstale la app instalada ni distribuir sus claves. Si se pretende conservar la firma del desarrollador, verificar la vía de F-Droid para compilaciones reproducibles y no asumir que admite migrar desde la clave de prueba.
 4. **Ficha y control.** Crear Fastlane en `fastlane/metadata/android/es-MX/`: `title.txt`, `short_description.txt`, `full_description.txt`, `images/icon.png`, `images/phoneScreenshots/1.png` y `changelogs/<versionCode>.txt`. Añadir en-US cuando haya una traducción revisada. Confirmar ID, versión y código leyendo el APK; etiquetar el commit exacto después de autorizar publicación.
@@ -28,14 +28,14 @@ Ruta: `metadata/com.mercury.lector_guia_bloque_0.yml`. Campos de demostración, 
 ```yaml
 # Categories:
 #   - Reading
-# License: <identificador SPDX aprobado>
+License: Apache-2.0
 # SourceCode: <URL pública autorizada>
 # RepoType: git
 # Repo: <mismo repositorio público>
 Builds:
   - versionName: '1.0.0'
     versionCode: 14  # confirmar contra el manifiesto final
-    disable: Falta validar licencia, fuente pública y compilación limpia
+    disable: Falta validar derechos de recursos, acceso público y receta de compilación
     # commit: <tag o SHA de código exacto>
     # build: <receta reproducible sin la firma de prueba>
     # output: <ruta inequívoca al APK producido>

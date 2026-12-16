@@ -1,15 +1,15 @@
 # Borrador privado para fdroiddata; deliberadamente deshabilitado.
-# No enviar hasta resolver fuente pública, licencia, firma, reproducibilidad y escaneo.
+# No enviar hasta verificar la fuente pública, los derechos de los recursos, la firma y la compilación.
 Categories:
   - Reading
-# License: <SPDX autorizado>
+License: Apache-2.0
 # SourceCode: <URL pública autorizada>
 # RepoType: git
 # Repo: <fuente pública autorizada>
 Builds:
   - versionName: '1.0.0'
     versionCode: 14
-    disable: Falta validar licencia, fuente pública y compilación limpia
+    disable: Falta validar derechos de recursos, acceso público y receta de compilación
     # commit: <tag o SHA exacto>
     # build: <receta verificada sin firma de prueba>
     # output: <ruta del APK reproducible>

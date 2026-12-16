@@ -43,3 +43,7 @@ El script aplica el registro para PDF y EPUB a la plantilla oficial Flet verific
 ## Apoyar el proyecto
 
 [Donar por PayPal](https://paypal.me/mercurysama)
+
+## Licencia
+
+El código original de Pulso de Lectura se distribuye bajo la [licencia Apache 2.0](LICENSE) (`Apache-2.0`). Las dependencias y las tipografías conservan sus propias licencias; consulta el [aviso de DejaVu](src/assets/LICENSE-DejaVu.txt). Esta licencia del código no se aplica automáticamente al ícono Latido, las ilustraciones ni a otros recursos visuales; su redistribución debe revisarse por separado.
