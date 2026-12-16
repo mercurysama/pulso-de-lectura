@@ -33,12 +33,15 @@ def history_panel(items, open_book, stats_rows):
             ),
         ))
 
+    hint = (ft.Text("Un toque: datos · Dos toques: abrir", size=12, color="#B9CBD0")
+            if cards else ft.Text("Agrega un PDF o EPUB con el botón +.", size=13, color="#B9CBD0"))
+    history = ft.ListView(expand=True, scroll=ft.ScrollMode.ALWAYS, spacing=8,
+                          padding=ft.Padding(0,0,12,2), controls=[hint, *cards])
     return ft.Container(
-        padding=12, bgcolor="#1A242E", border_radius=12,
+        expand=True, padding=12, bgcolor="#1A242E", border_radius=12,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=ft.Column(controls=[
             ft.Text("Historial de lectura", size=16, weight=ft.FontWeight.W_600),
-            (ft.Text("Un toque: datos · Dos toques: abrir", size=12, color="#B9CBD0")
-             if cards else ft.Text("Agrega un PDF o EPUB con el botón +.", size=13, color="#B9CBD0")),
-            *cards,
+            history,
         ], spacing=8),
     )

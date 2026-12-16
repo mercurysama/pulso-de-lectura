@@ -17,6 +17,7 @@ INK = "#EDF4F6"
 ACCENT = "#4DD5CF"
 START_Y = TOP + ROW + FINGER
 POINT_RADIUS, POINT_OFFSET, MASK_OPACITY = 9, 12, 90
+CATALOG_PLUS_SIZE, CATALOG_PLUS_BOTTOM, CATALOG_PLUS_GAP = 56, 16, 12
 
 def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_multitap=None):
     multitap = isinstance(page,ft.Page) if enable_multitap is None else enable_multitap
@@ -598,8 +599,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         state["catalog"] = True
         invalidate_taps()
         sync_session()
+        bottom = CATALOG_PLUS_SIZE + CATALOG_PLUS_BOTTOM + CATALOG_PLUS_GAP
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
-            ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
+            ft.Container(padding=ft.Padding(20,20,20,bottom), content=ft.Column(expand=True, controls=[
                 ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                     ft.Text("Mis libros", size=24),
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
@@ -607,7 +609,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
                 history_panel(library.ordered_items(), open_book, stats_rows),
             ])),
-            ft.Container(bottom=16, right=16, content=ft.FloatingActionButton(
+            ft.Container(bottom=CATALOG_PLUS_BOTTOM, right=16, content=ft.FloatingActionButton(
+                width=CATALOG_PLUS_SIZE,height=CATALOG_PLUS_SIZE,
                 icon=ft.Icons.ADD, tooltip="Abrir PDF o EPUB",on_click=import_pdf)),
         ])
         safe.update()

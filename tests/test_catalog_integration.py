@@ -30,7 +30,7 @@ class CatalogIntegrationTest(unittest.TestCase):
             page.root.content.content.controls[-1].content.controls[-1].on_click(None)
 
         def cards():
-            return page.root.content.controls[0].content.controls[2].content.controls[2:]
+            return page.root.content.controls[0].content.controls[2].content.controls[1].controls[1:]
 
         with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",side_effect=pick):
             main(page)
@@ -44,6 +44,23 @@ class CatalogIntegrationTest(unittest.TestCase):
             leave_reader()
             self.assertEqual([card.content.content.controls[0].controls[0].value for card in cards()],
                              ["Primero","El mapa de Lucía"])
+
+    def test_fixed_history_owns_scroll_and_reserves_space_for_add_button(self):
+        page = SimpleNamespace(width=360,height=640,services=[])
+        page.add = lambda root: setattr(page,"root",root)
+        with patch.dict("os.environ",{"FLET_APP_STORAGE_DATA":""}), patch.object(ft.SafeArea,"update"):
+            main(page)
+        body, add = page.root.content.controls
+        panel = body.content.controls[-1]
+        history = panel.content.controls[-1]
+        self.assertIsNone(body.content.scroll)
+        self.assertTrue(panel.expand)
+        self.assertIsInstance(history,ft.ListView)
+        self.assertTrue(history.expand)
+        self.assertFalse(history.horizontal)
+        self.assertEqual(history.scroll,ft.ScrollMode.ALWAYS)
+        self.assertGreater(body.padding.bottom,add.bottom+add.content.height)
+        self.assertTrue(callable(add.content.on_click))
 
     def test_settings_survive_new_app_session(self):
         def new_reader():
