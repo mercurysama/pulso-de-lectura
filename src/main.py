@@ -7,6 +7,7 @@ from time import monotonic
 from books import Library, Reading, words
 from catalog_view import catalog_panel
 from reader_prefs import Preferences, FONTS, THEMES
+from screen_pace import ScreenPace
 from pomodoro import Pomodoro, request_alarm
 from locked_reading import accept_result, arm
 from document_intake import DocumentIntake, has_pending_document
@@ -54,17 +55,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     hud = cv.Canvas(expand=True, shapes=[])
     layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
     session = SessionClock()
-    screen_meter = Reading({})
-    screen_identity = None
+    screen_pace = ScreenPace()
 
-    def current_screen_meter():
-        nonlocal screen_meter, screen_identity
-        identity = (record, state["pages"][state["index"]])
-        if (screen_identity is None or screen_identity[0] is not identity[0]
-                or screen_identity[1] is not identity[1]):
-            screen_identity = identity
-            screen_meter = Reading({})
-        return screen_meter
+    def complete_screen():
+        lines = state["pages"][state["index"]]
+        screen_pace.complete(sum(words(line) for line in lines),monotonic())
 
     pomodoro = Pomodoro()
     foreground = True
@@ -73,9 +68,10 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def sync_session():
         running = foreground and not (state["catalog"] or state["menu"] or state["finished"])
-        session.sync(running, monotonic())
-        if not running:
-            screen_meter.current = None
+        now = monotonic()
+        session.sync(running, now)
+        visible = state["pages"][state["index"]] if state["pages"] else None
+        screen_pace.sync(visible, running, now)
 
     def update_hud():
         sync_session()
@@ -94,10 +90,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     if getattr(page,"platform",None) == ft.PagePlatform.ANDROID:
                         request_alarm(storage,state["pomodoro_sound"])
                 timer = fill, resting, pomodoro.paused
-            sample = current_screen_meter()
-            rate = round(sample.words*60/sample.seconds) if sample.seconds >= 1 and sample.words else None
             draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer,
-                     screen=(int(sample.seconds),rate))
+                     screen=screen_pace.last)
 
     async def refresh_hud():
         while True:
@@ -132,8 +126,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def observe_line(row, tokens):
         now = monotonic()
         meter.observe(row, tokens, now)
-        if foreground and not (state["menu"] or state["catalog"] or state["finished"]):
-            current_screen_meter().observe(row, tokens, now)
 
     def track(y):
         if in_control_margin(y,state["height"],state["margin"]):
@@ -217,7 +209,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         moved = state["dragging"] or state.get("pan_line") is not None
         state.update(edge_pan=False, dragging=False, pan_line=None, reached_last=False, margin_feedback=False)
         meter.current = None
-        screen_meter.current = None
         if previous is not None and moved:
             state["finger"],state["point"] = previous
             paint_mask()
@@ -276,14 +267,17 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
                 state["finger"] = last_line_finger_y(line_count,state["row"],state["snap"])
+                complete_screen()
                 state["finished"] = True
                 sync_session()
+                update_hud()
                 record["finished"] = True
                 if haptic is not None:
                     page.run_task(end_of_book_ticks)
                 paint_mask()
                 update_footer()
             elif at_margin and state["index"]+1 < len(state["pages"]):
+                complete_screen()
                 state["index"] += 1
                 start_page()
             persist()
@@ -346,12 +340,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             return
         if not state["menu"] and not state["finished"] and not outside_reader(e.local_position):
             meter.current = None
-            state["index"] = next_page(state["index"],len(state["pages"]),e.local_position.x,state["width"])
+            destination = next_page(state["index"],len(state["pages"]),e.local_position.x,state["width"])
+            if destination > state["index"]:
+                complete_screen()
+            state["index"] = destination
             start_page()
             persist()
 
     def jump(index, row=0):
         invalidate_taps()
+        screen_pace.discard()
         meter.current = None
         index = max(0,min(len(state["pages"])-1,index))
         state.update(index=index,finished=False,point=None,dragging=False,
@@ -500,6 +498,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         meter = Reading(record)
         state.update(catalog=False, pages=[], index=0, finished=False)
         session.reset()
+        screen_pace.reset()
         pomodoro.reset()
         state.pop("pomodoro_resting",None)
         size(state["width"],state["height"],update=False)
@@ -539,10 +538,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             nonlocal locked_session
             selected = [key for key, check in options if check.value]
             try:
-                # The catalog isn't laid out with the reader canvas; leave room
-                # for the host's title, selector, and Android safe insets.
                 width = page.width or 360
-                height = max(200, (page.height or 640) - 120)
+                height = page.height or 640
                 settings = {**state, "cell_factor": FONTS[state["font"]][1], "theme": THEMES[state["theme"]]}
                 locked_session = arm(storage, library.books, selected,
                                      width=width, height=height, settings=settings)

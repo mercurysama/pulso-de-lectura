@@ -54,8 +54,10 @@ class LockedReadingTest(unittest.TestCase):
                 self.assertEqual(len(header()),2)
                 header()[-1].on_click(None)
                 tabs = settings_tabs(page.dialog).content.controls[1]
-                toggle = tabs.controls[4].content.controls[2]
-                self.assertEqual(toggle.label,"Modo Cacomixtle")
+                row = tabs.controls[4].content.controls[2]
+                toggle, title = row.controls
+                self.assertEqual(title.value,"Modo Cacomixtle")
+                self.assertTrue(title.expand)
                 self.assertFalse(toggle.value)
                 toggle.value = True
                 toggle.on_change(SimpleNamespace(control=toggle))

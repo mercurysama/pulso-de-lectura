@@ -63,7 +63,10 @@ class ReopenTest(unittest.TestCase):
         settings.on_click(None)
         dialog = page.dialog
         self.assertEqual([a.content for a in dialog.actions],["Listo"])
-        toggle = settings_tabs(dialog).content.controls[1].controls[4].content.controls[0]
+        row = settings_tabs(dialog).content.controls[1].controls[4].content.controls[0]
+        toggle, label = row.controls
+        self.assertEqual(label.value,"Reabrir el último libro")
+        self.assertTrue(label.expand)
         self.assertFalse(toggle.value)
         toggle.value = True
         toggle.on_change(SimpleNamespace(control=toggle))

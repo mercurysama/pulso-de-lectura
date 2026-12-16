@@ -259,18 +259,23 @@ class FletBindingTest(unittest.TestCase):
 
     def test_screen_metrics_measure_visible_guide_and_reset_after_paging(self):
         with patch("main.monotonic") as reading_clock:
-            reading_clock.return_value = 0.0
+            reading_clock.return_value = 10.0
+            self.text.on_resize(SimpleNamespace(width=360,height=640))
             f = last_line_finger_y(1)
             self.gesture.on_pan_start(at(100,f))
             self.gesture.on_pan_update(at(100,f))
-            reading_clock.return_value = 1.5
+            reading_clock.return_value = 11.5
             self.gesture.on_pan_update(at(100,last_line_finger_y(2)))
-            reading_clock.return_value = 2.5
+            reading_clock.return_value = 12.5
             self.gesture.on_pan_end(None)
             hud = self.gesture.content.controls[-2].content
-            self.assertRegex(hud.shapes[3].value,r"^0:02 · \d+ ppm$")
-            self.gesture.on_tap_up(at(320,100))
             self.assertEqual(hud.shapes[3].value,"0:00 · — ppm")
+            from books import words
+            screen_words = sum(words(item.value) for item in self.text.shapes)
+            self.gesture.on_tap_up(at(320,100))
+            self.assertEqual(hud.shapes[3].value, f"0:02 · {round(screen_words*60/2.5)} ppm")
+            self.gesture.on_tap_up(at(40,100))
+            self.assertEqual(hud.shapes[3].value, f"0:02 · {round(screen_words*60/2.5)} ppm")
 
     def test_resize_and_last_line(self):
         self.text.on_resize(SimpleNamespace(width=710,height=350))

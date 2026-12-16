@@ -190,6 +190,14 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                       on_change_end=save_duration),
         ])
 
+    def wrapping_switch(label, key):
+        # Flet's inline Switch label can overflow in narrow Android dialogs.
+        return ft.Row(controls=[
+            ft.Switch(value=state[key], tooltip=label,
+                      on_change=lambda e: set_pref(key,e.control.value)),
+            ft.Text(label, expand=True, size=14),
+        ])
+
     def body(*controls):
         return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
@@ -208,11 +216,9 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
             body(dropdown("Tipografía","font",FONTS,reflow=True),
                  ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
                  ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
-            body(ft.Switch(label="Reabrir el último libro",value=state["reopen_last"],
-                          on_change=lambda e: set_pref("reopen_last",e.control.value)),
+            body(wrapping_switch("Reabrir el último libro","reopen_last"),
                  ft.Text("Si lo desactivas, Pulso abre en Mis libros."),
-                 *([ft.Switch(label="Modo Cacomixtle",value=state["locked_reading"],
-                              on_change=lambda e: set_pref("locked_reading",e.control.value)),
+                 *([wrapping_switch("Modo Cacomixtle","locked_reading"),
                     ft.Text("Lee con Android bloqueado. En Biblioteca, toca el candado para elegir libros. Requiere Android 8.1 y bloqueo seguro.")] if state.get("android") else [])),
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),

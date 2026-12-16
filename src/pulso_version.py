@@ -1,2 +1,2 @@
 """Version shown by the Android and desktop reader."""
-VERSION = "1.2.0"
+VERSION = "1.2.1"

@@ -1,21 +1,20 @@
 package {{ cookiecutter.org_name_2 }}.{{ cookiecutter.package_name }}
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.Spinner
-import android.widget.AdapterView
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicReference
 import android.media.AudioManager
@@ -34,6 +33,9 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -263,18 +265,56 @@ class LockedReadingActivity : Activity() {
     private var background = Color.rgb(16,24,32)
     private var ink = Color.rgb(237,244,246)
     private var fontSize = 17f
-    private var dim = 0.10f
+    private var opacity = 90
+    private var markerColor = 0xffff5353.toInt()
+    private var snap = true
+    private var margin = 32
+    private var padding = 20
+    private var rowHeight = 32
     private var face = Typeface.MONOSPACE
     private var armedAt = 0L
     private var sawLocked = false
     private lateinit var manager: KeyguardManager
-    private lateinit var status: TextView
-    private lateinit var pageLabel: TextView
-    private lateinit var pageArea: LinearLayout
-    private lateinit var selector: Spinner
-    private lateinit var buttons: LinearLayout
-    private var rows = emptyList<TextView>()
+    private lateinit var welcome: TextView
+    private lateinit var reader: ReadingSurface
+    private var lockedDialog: AlertDialog? = null
     private var lastVisible: Boolean? = null
+    private var lastPaintSecond = -1L
+    private var sessionMillis = 0L
+    private var screenMillis = 0L
+    private var activeSince: Long? = null
+    private var lastScreenSeconds = 0L
+    private var lastScreenRate: Int? = null
+    private val wordPattern = Regex("""[\p{L}\p{M}\p{N}_]+(?:[-’'][\p{L}\p{M}\p{N}_]+)*""")
+
+    private fun liveMillis(now: Long) = activeSince?.let { (now-it).coerceAtLeast(0) } ?: 0L
+
+    private fun readingActive(active: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (active && activeSince == null) activeSince = now
+        if (!active && activeSince != null) {
+            val change = liveMillis(now)
+            sessionMillis += change
+            screenMillis += change
+            activeSince = null
+        }
+    }
+
+    private fun leaveScreen(book: Book, forward: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val delta = liveMillis(now)
+        val elapsed = screenMillis + delta
+        if (forward && elapsed >= 1000) {
+            val count = book.pages[book.index].sumOf { wordPattern.findAll(it).count() }
+            if (count > 0) {
+                lastScreenSeconds = elapsed / 1000
+                lastScreenRate = kotlin.math.round(count * 60000.0 / elapsed).toInt()
+            }
+        }
+        sessionMillis += delta
+        screenMillis = 0
+        if (activeSince != null) activeSince = now
+    }
 
     private val loop = object : Runnable {
         override fun run() {
@@ -319,7 +359,12 @@ class LockedReadingActivity : Activity() {
         background = Color.parseColor(palette.getString(0))
         ink = Color.parseColor(palette.getString(1))
         fontSize = document.getInt("font_size").coerceIn(12,32).toFloat()
-        dim = (1f - document.getInt("mask_opacity").coerceIn(90,100) / 100f)
+        opacity = document.getInt("mask_opacity").coerceIn(90,100)
+        markerColor = Color.parseColor(document.getString("marker"))
+        snap = document.getBoolean("snap")
+        margin = document.getInt("margin").coerceIn(24,72)
+        padding = document.getInt("padding").coerceIn(8,36)
+        rowHeight = document.getInt("row_height").coerceIn(24,47)
         face = when (document.getString("font")) {
             "Serif" -> Typeface.SERIF
             "Sans serif" -> Typeface.SANS_SERIF
@@ -343,132 +388,220 @@ class LockedReadingActivity : Activity() {
         true
     } catch (_: Exception) { false }
 
+    @Suppress("DEPRECATION")
     private fun render() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14),dp(10),dp(14),dp(8))
-            setBackgroundColor(0xff101820.toInt())
-        }
+        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         setContentView(root)
-        status = label(15)
-        root.addView(status)
-        selector = Spinner(this)
-        root.addView(selector)
-        selector.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-            books.map { it.title })
-        selector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (!canRead() || position !in books.indices || selected == position) return
-                selected = position
-                drawPage()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Reserve cutout and navigation space even when the transient Android bars appear.
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
             }
+            window.insetsController?.let {
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                it.hide(WindowInsets.Type.systemBars())
+            }
+        } else {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
-        pageArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(pageArea, LinearLayout.LayoutParams(-1, 0, 1f))
-        pageArea.setOnTouchListener { v, event ->
-            if (!canRead()) return@setOnTouchListener false
-            val book = books[selected]
-            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
-                if (rows.isNotEmpty()) {
-                    val lineHeight = v.height.toFloat() / rows.size
-                    if (lineHeight > 0f) {
-                        val index = ((event.y - dp(12)) / lineHeight).toInt().coerceIn(rows.indices)
-                        if (index != book.row) {
-                            book.row = index
-                            remember(book)
-                            highlight()
-                        }
-                    }
-                }
-            } else if (event.actionMasked == MotionEvent.ACTION_UP) v.performClick()
-            true
-        }
-        pageLabel = label(12)
-        root.addView(pageLabel)
-        buttons = LinearLayout(this)
-        root.addView(buttons)
-        for ((title, action) in listOf<Pair<String, () -> Unit>>(
-            "Anterior" to { movePage(-1) }, "Siguiente" to { movePage(1) })) {
-            buttons.addView(Button(this).apply {
-                text = title
-                isAllCaps = false
-                setOnClickListener { action() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(Button(this).apply {
-            text = "Volver al candado"
-            isAllCaps = false
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(39,88,152))
-            setTextColor(Color.WHITE)
-            contentDescription = "Volver al candado. Desbloquea desde la pantalla de Android."
-            setOnClickListener { end() }
-        })
-        root.addView(label(12).apply {
-            text = "Para desbloquear, vuelve al candado de Android."
+        welcome = label(17).apply {
+            text = "Modo Cacomixtle preparado. Pulsa encendido para bloquear y vuelve a encender la pantalla sin autenticarte."
             gravity = Gravity.CENTER
-        })
-        hideBooks()
+            setPadding(dp(24),dp(16),dp(24),dp(16))
+        }
+        reader = ReadingSurface()
+        root.addView(reader, android.widget.FrameLayout.LayoutParams(-1,-1))
+        root.addView(welcome, android.widget.FrameLayout.LayoutParams(-1,-1))
+        reader.visibility = View.INVISIBLE
     }
 
     private fun canRead(): Boolean = ::manager.isInitialized && manager.isDeviceLocked && manager.isKeyguardLocked
     private fun hideBooks() {
-        selector.visibility = View.GONE
-        pageLabel.visibility = View.GONE
-        pageArea.visibility = View.INVISIBLE
-        buttons.visibility = View.GONE
+        if (::reader.isInitialized) reader.visibility = View.INVISIBLE
     }
     private fun syncState() {
-        if (!::status.isInitialized || isFinishing) return
+        if (!::reader.isInitialized || isFinishing) return
         val locked = canRead()
         if (!locked && (sawLocked || SystemClock.elapsedRealtime() - armedAt > 120_000)) {
             hideBooks()
+            lockedDialog?.dismiss()
             end()
             return
         }
-        val visible = locked && hasWindowFocus()
         if (locked) sawLocked = true
-        if (visible == lastVisible) return
-        lastVisible = visible
-        if (visible) {
-            status.text = "Modo Cacomixtle · Android bloqueado"
-            selector.visibility = if (books.size > 1) View.VISIBLE else View.GONE
-            pageLabel.visibility = View.VISIBLE
-            pageArea.visibility = View.VISIBLE
-            buttons.visibility = View.VISIBLE
-            drawPage()
+        val visible = locked && (hasWindowFocus() || lockedDialog?.isShowing == true)
+        readingActive(visible && lockedDialog?.isShowing != true)
+        if (visible != lastVisible) {
+            lastVisible = visible
+            reader.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            welcome.visibility = if (locked) View.GONE else View.VISIBLE
+        }
+        val second = SystemClock.elapsedRealtime() / 1000
+        if (visible && second != lastPaintSecond) {
+            lastPaintSecond = second
+            reader.invalidate()
+        }
+    }
+
+    private fun readerMenu() {
+        if (!canRead() || lockedDialog?.isShowing == true) return
+        val ui = AlertDialog.Builder(this).setTitle("Modo Cacomixtle")
+            .setPositiveButton("Volver al candado") { _, _ -> end() }
+            .setNegativeButton("Seguir leyendo", null)
+        if (books.size > 1) {
+            ui.setSingleChoiceItems(books.map { it.title }.toTypedArray(), selected) { menu, index ->
+                if (canRead() && index in books.indices) {
+                    leaveScreen(books[selected], false)
+                    selected = index
+                    lastScreenSeconds = 0
+                    lastScreenRate = null
+                    reader.resetPoint()
+                }
+                menu.dismiss()
+            }
         } else {
-            status.text = if (locked) "Android bloqueado" else
-                "Modo Cacomixtle preparado. Pulsa encendido para bloquear y vuelve a encender la pantalla sin autenticarte."
-            hideBooks()
+            ui.setMessage("Para desbloquear, vuelve al candado de Android.")
         }
+        val dialog = ui.create()
+        lockedDialog = dialog
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener {
+            if (lockedDialog === dialog) lockedDialog = null
+            syncState()
+        }
+        readingActive(false)
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.rgb(117,169,255))
     }
 
-    private fun drawPage() {
-        if (!canRead()) return
-        val book = books[selected]
-        pageArea.removeAllViews()
-        rows = book.pages[book.index].map { line ->
-            label(fontSize.toInt()).apply {
-                text = line
-                typeface = face
-                maxLines = 1
-                setSingleLine(true)
-                setHorizontallyScrolling(false)
-                setAutoSizeTextTypeUniformWithConfiguration(8,fontSize.toInt(),1,android.util.TypedValue.COMPLEX_UNIT_SP)
-            }.also { pageArea.addView(it, LinearLayout.LayoutParams(-1,0,1f)) }
-        }
-        pageLabel.text = "Pantalla ${book.index+1}/${book.pages.size}"
-        highlight()
-    }
+    private inner class ReadingSurface : View(this@LockedReadingActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val hour = SimpleDateFormat("HH:mm", Locale.getDefault())
+        private var pointerX = Float.NaN
+        private var pointerY = Float.NaN
+        private var guideTop = Float.NaN
+        private var dragging = false
+        private var validDrag = false
+        private var startY = 0f
+        private var startRow = 0
+        private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!canRead() || isEdge(e)) return false
+                movePage(if (e.x < width/2f) -1 else 1)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!canRead() || isEdge(e)) return false
+                readerMenu()
+                return true
+            }
+        })
 
-    private fun highlight() {
-        val book = books[selected]
-        rows.forEachIndexed { i, view ->
-            val active = i == book.row
-            view.setBackgroundColor(if (active) background else Color.BLACK)
-            view.setTextColor(if (active) ink else Color.argb((dim*255).toInt(),
-                Color.red(ink), Color.green(ink), Color.blue(ink)))
+        private fun top() = dp(28).toFloat()
+        private fun bottom() = height - dp(margin).toFloat()
+        private fun lineHeight(count: Int) = minOf(dp(rowHeight).toFloat(),
+            ((bottom() - top() - dp(18)) / count.coerceAtLeast(1)).coerceAtLeast(1f))
+        private fun isEdge(event: MotionEvent) = event.y >= bottom() ||
+            (width > 2 * dp(32) && (event.x < dp(32) || event.x >= width - dp(32)))
+
+        fun resetPoint() {
+            pointerX = Float.NaN
+            pointerY = Float.NaN
+            guideTop = Float.NaN
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(Color.BLACK)
+            if (!canRead()) return
+            val book = books[selected]
+            val lines = book.pages[book.index]
+            val row = lineHeight(lines.size)
+            paint.color = this@LockedReadingActivity.background
+            canvas.drawRect(0f,0f,width.toFloat(),bottom(),paint)
+            paint.color = ink
+            paint.typeface = face
+            paint.textAlign = Paint.Align.LEFT
+            val left = dp(padding).toFloat()
+            val preferredSize = dp(fontSize.toInt()).toFloat().coerceAtMost(row * .78f)
+            for ((i,line) in lines.withIndex()) {
+                paint.textSize = preferredSize
+                val measured = paint.measureText(line)
+                val available = (width - 2*left).coerceAtLeast(1f)
+                if (measured > available) paint.textSize *= available / measured
+                val baseline = top() + row * (i + .5f) - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawText(line,left,baseline,paint)
+            }
+            val aperture = if (guideTop.isNaN()) top() + book.row * row else guideTop
+            paint.color = Color.argb((opacity / 100f * 255).toInt(),0,0,0)
+            canvas.drawRect(0f,0f,width.toFloat(),aperture,paint)
+            canvas.drawRect(0f,aperture+row,width.toFloat(),bottom(),paint)
+            paint.color = markerColor
+            canvas.drawCircle(if (pointerX.isNaN()) width / 2f else pointerX.coerceIn(0f,width.toFloat()),
+                if (pointerY.isNaN()) aperture+row+dp(12) else pointerY.coerceIn(0f,bottom()),dp(9).toFloat(),paint)
+            paint.color = 0xffa3adb5.toInt()
+            paint.typeface = Typeface.MONOSPACE
+            paint.textSize = dp(11).toFloat()
+            val y = bottom() + dp(12) - (paint.ascent() + paint.descent()) / 2f
+            canvas.drawText(hour.format(Date()),dp(10).toFloat(),y,paint)
+            val elapsed = (sessionMillis + liveMillis(SystemClock.elapsedRealtime())) / 1000
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(String.format(Locale.ROOT,"%02d:%02d:%02d",elapsed/3600,elapsed/60%60,elapsed%60),width/2f,y,paint)
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText("Pant. ${book.index+1}/${book.pages.size}",width-dp(10).toFloat(),y-dp(5),paint)
+            paint.textSize = dp(9).toFloat()
+            val pace = String.format(Locale.ROOT,"%d:%02d · %s ppm",lastScreenSeconds/60,
+                lastScreenSeconds%60,lastScreenRate?.toString() ?: "—")
+            val w = paint.measureText(pace)
+            val available = width/2f - dp(45)
+            if (w > available && available > 0) paint.textSize *= available/w
+            canvas.drawText(pace,width-dp(10).toFloat(),y+dp(6),paint)
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!canRead()) return false
+            taps.onTouchEvent(event)
+            val book = books[selected]
+            val lines = book.pages[book.index]
+            val row = lineHeight(lines.size)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    validDrag = !isEdge(event)
+                    dragging = false
+                    startY = event.y
+                    startRow = book.row
+                }
+                MotionEvent.ACTION_MOVE -> if (validDrag && lines.isNotEmpty() &&
+                    (dragging || kotlin.math.abs(event.y - startY) >= dp(7))) {
+                    dragging = true
+                    val clearance = if (snap) (row - dp(12)).coerceIn(dp(8).toFloat(),dp(20).toFloat()) else dp(20).toFloat()
+                    val a = (event.y - clearance - row).coerceIn(top(),top()+row*(lines.size-1))
+                    book.row = ((a-top())/row).toInt().coerceIn(lines.indices)
+                    guideTop = if (snap) top()+book.row*row else a
+                    pointerX = event.x
+                    pointerY = event.y + dp(12)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP -> if (dragging) {
+                    if (event.y >= bottom() && book.index < book.pages.lastIndex) movePage(1)
+                    else remember(book)
+                    dragging = false
+                }
+                MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    book.row = startRow
+                    dragging = false
+                    resetPoint()
+                }
+            }
+            return true
         }
     }
 
@@ -492,10 +625,11 @@ class LockedReadingActivity : Activity() {
         val book = books[selected]
         val target = (book.index + step).coerceIn(book.pages.indices)
         if (target == book.index) return
+        leaveScreen(book, step > 0)
         book.index = target
         book.row = 0
         remember(book)
-        drawPage()
+        reader.resetPoint()
     }
 
     private fun savePositions() {
@@ -519,12 +653,14 @@ class LockedReadingActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ui.removeCallbacks(loop)
-        if (::status.isInitialized) loop.run()
+        if (::reader.isInitialized) loop.run()
     }
     override fun onPause() {
         ui.removeCallbacks(loop)
-        if (::status.isInitialized) {
+        readingActive(false)
+        if (::reader.isInitialized) {
             hideBooks()
+            lockedDialog?.dismiss()
             lastVisible = null
             savePositions()
         }

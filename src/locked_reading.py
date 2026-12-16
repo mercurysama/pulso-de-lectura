@@ -5,6 +5,7 @@ from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from reader import paginate, resolve_anchor
+from reader_prefs import MARKERS
 
 REQUEST = ".pulso-lock-request"
 RESULT = ".pulso-lock-result"
@@ -28,7 +29,9 @@ def arm(directory, books, selected, *, width, height, settings):
         output.append(dict(id=key, title=item["title"], pages=pages, index=index, line=line))
     payload = json.dumps(dict(token=token, books=output, theme=settings["theme"],
                               font_size=settings["font_size"], font=settings["font"],
-                              mask_opacity=settings["opacity"]), ensure_ascii=False).encode("utf-8")
+                              mask_opacity=settings["opacity"], marker=MARKERS[settings["marker"]],
+                              snap=settings["snap"], margin=settings["margin"],
+                              padding=settings["padding"], row_height=settings["row"]), ensure_ascii=False).encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ValueError("Los libros elegidos son muy grandes para esta prueba. Elige menos.")
     staging = None
