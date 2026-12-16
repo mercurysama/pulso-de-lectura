@@ -167,6 +167,8 @@ class FletBindingTest(unittest.TestCase):
             main(page, start_in_catalog=True)
         header = page.root.content.controls[0].content.controls[0].controls[0]
         self.assertEqual([label.value for label in header.controls], ["Pulso de Lectura", "Biblioteca"])
+        self.assertFalse(any(isinstance(control,ft.TextButton)
+                             for control in page.root.content.controls[0].content.controls))
 
     def test_about_shows_the_same_version_as_the_apk_build(self):
         import tomllib

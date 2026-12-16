@@ -20,10 +20,16 @@ class HapticAdvanceTest(unittest.TestCase):
         main(page)
         return page
 
+    def open_long_book(self, page):
+        pdf = sample_pdf([["Esta línea es suficientemente larga para envolver el texto."] * 18])
+        selected = [SimpleNamespace(name="Prueba.pdf",size=len(pdf),bytes=pdf)]
+        with patch.object(ft.FilePicker,"pick_files",return_value=selected):
+            asyncio.run(page.root.content.controls[-1].content.on_click(None))
+
     def test_tick_once_before_release_and_does_not_advance_on_its_own(self):
         with patch.object(ft.SafeArea,"update"), patch.object(ft.HapticFeedback,"medium_impact") as tick:
             page = self.build()
-            page.root.content.controls[0].content.controls[1].on_click(None)
+            self.open_long_book(page)
             self.assertTrue(any(isinstance(service,ft.HapticFeedback) for service in page.services))
             gesture = page.root.content
             sheet = gesture.content.controls[0].content
@@ -74,7 +80,7 @@ class HapticAdvanceTest(unittest.TestCase):
               patch.object(ft.HapticFeedback, "light_impact") as line_tick,
               patch.object(ft.HapticFeedback, "medium_impact") as page_tick):
             page = self.build()
-            page.root.content.controls[0].content.controls[1].on_click(None)
+            self.open_long_book(page)
             gesture = page.root.content
             gesture.on_pan_start(at(180,95))
             gesture.on_pan_update(at(180,100))

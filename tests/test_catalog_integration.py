@@ -14,7 +14,7 @@ from test_books import sample_pdf
 
 
 def catalog_lists(page):
-    panel = page.root.content.controls[0].content.controls[2]
+    panel = page.root.content.controls[0].content.controls[-1]
     return panel.content.content.controls[1].controls
 
 
@@ -122,8 +122,7 @@ class CatalogIntegrationTest(unittest.TestCase):
                 def show_dialog(self, dialog): self.dialog = dialog
             page = TestPage()
             main(page)
-            page.root.content.controls[0].content.controls[1].on_click(None)
-            page.root.content.on_double_tap(None)
+            page.root.content.controls[0].content.controls[0].controls[-1].on_click(None)
             return page
 
         def mask_sliders(page):

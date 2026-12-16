@@ -505,7 +505,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     ]),
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
                 ]),
-                ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
                 catalog_panel(library.ordered_items(), open_book, stats_rows, library.save,
                               selected_index=state.get("catalog_tab",0),
                               on_tab_change=lambda e: state.update(catalog_tab=e.control.selected_index)),
