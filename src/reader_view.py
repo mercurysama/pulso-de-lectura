@@ -131,15 +131,23 @@ def tomato_shapes(x, y, fill, resting, paused=False):
     return result
 
 
-def draw_hud(hud, state, seconds, local_time, timer=None):
+def draw_hud(hud, state, seconds, local_time, timer=None, *, screen=None):
     y = hud_center_y(state["height"], state["margin"])
     values = (
         (10, local_time, ft.Alignment.CENTER_LEFT),
         (state["width"] / 2 - (10 if timer else 0), f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}", ft.Alignment.CENTER),
         (state["width"] - 10, f"Pant. {state['index']+1}/{len(state['pages'])}", ft.Alignment.CENTER_RIGHT),
     )
-    items = [cv.Text(x=x, y=y, value=value, style=HUD_STYLE, alignment=align, max_lines=1)
-             for x, value, align in values]
+    items = [cv.Text(x=x, y=y-(5 if screen is not None and i==2 else 0), value=value,
+                     style=HUD_STYLE, alignment=align, max_lines=1)
+             for i,(x,value,align) in enumerate(values)]
+    if screen is not None:
+        spent, rate = screen
+        label = f"{spent//60}:{spent%60:02d} · {rate if rate is not None else '—'} ppm"
+        size = min(9, max(6, (state["width"]/2-(50 if timer else 33))/(.64*len(label))))
+        items.append(cv.Text(x=state["width"]-10,y=y+6,value=label,
+            style=ft.TextStyle(size=size,color="#A3ADB5",font_family="GuiaMono"),
+            alignment=ft.Alignment.CENTER_RIGHT,max_lines=1))
     if timer:
         items.extend(tomato_shapes(*tomato_center(state["width"],state["height"],state["margin"]), *timer))
     if items != hud.shapes:
@@ -202,7 +210,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                  ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
             body(ft.Switch(label="Reabrir el último libro",value=state["reopen_last"],
                           on_change=lambda e: set_pref("reopen_last",e.control.value)),
-                 ft.Text("Si lo desactivas, Pulso abre en Mis libros.")),
+                 ft.Text("Si lo desactivas, Pulso abre en Mis libros."),
+                 *([ft.Switch(label="Modo Cacomixtle",value=state["locked_reading"],
+                              on_change=lambda e: set_pref("locked_reading",e.control.value)),
+                    ft.Text("Lee con Android bloqueado. En Biblioteca, toca el candado para elegir libros. Requiere Android 8.1 y bloqueo seguro.")] if state.get("android") else [])),
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),
                  ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Pulso vibra al cambiar de fase."),

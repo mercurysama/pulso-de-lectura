@@ -184,7 +184,7 @@ class FletBindingTest(unittest.TestCase):
 
     def test_tomato_tap_pauses_resumes_without_moving_screen(self):
         info = self.gesture.content.controls[-2].content
-        self.assertEqual(len(info.shapes),3)
+        self.assertEqual(len(info.shapes),4)
         self.gesture.on_double_tap(None)
         switch = settings_tabs(self.page.dialog).content.controls[1].controls[5].content.controls[0]
         self.assertFalse(switch.value)
@@ -203,7 +203,7 @@ class FletBindingTest(unittest.TestCase):
         pointer = self.gesture.content.controls[-2]
         self.assertIsInstance(pointer, ft.TransparentPointer)
         info = pointer.content
-        clock, session, page_number = info.shapes
+        clock, session, page_number = info.shapes[:3]
         self.assertEqual([clock.x, session.x, page_number.x], [10, 180, 350])
         self.assertRegex(clock.value, r"^\d{2}:\d{2}$")
         self.assertRegex(session.value, r"^\d{2}:\d{2}:\d{2}$")
@@ -214,7 +214,7 @@ class FletBindingTest(unittest.TestCase):
         slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
-        self.assertEqual([item.y for item in info.shapes], [580, 580, 580])
+        self.assertEqual([item.y for item in info.shapes], [580, 580, 575, 586])
 
     def test_pomodoro_sliders_display_and_save_minutes_independently(self):
         from tempfile import TemporaryDirectory
@@ -256,6 +256,21 @@ class FletBindingTest(unittest.TestCase):
             self.assertTrue(tomato_hit(x,y,360,640,margin))
             self.assertFalse(tomato_hit(x,639-margin,360,640,margin))
         self.assertFalse(tomato_hit(x,639,360,640,72))
+
+    def test_screen_metrics_measure_visible_guide_and_reset_after_paging(self):
+        with patch("main.monotonic") as reading_clock:
+            reading_clock.return_value = 0.0
+            f = last_line_finger_y(1)
+            self.gesture.on_pan_start(at(100,f))
+            self.gesture.on_pan_update(at(100,f))
+            reading_clock.return_value = 1.5
+            self.gesture.on_pan_update(at(100,last_line_finger_y(2)))
+            reading_clock.return_value = 2.5
+            self.gesture.on_pan_end(None)
+            hud = self.gesture.content.controls[-2].content
+            self.assertRegex(hud.shapes[3].value,r"^0:02 · \d+ ppm$")
+            self.gesture.on_tap_up(at(320,100))
+            self.assertEqual(hud.shapes[3].value,"0:00 · — ppm")
 
     def test_resize_and_last_line(self):
         self.text.on_resize(SimpleNamespace(width=710,height=350))

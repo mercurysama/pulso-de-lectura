@@ -6,8 +6,9 @@ from pathlib import Path
 from time import monotonic
 from books import Library, Reading, words
 from catalog_view import catalog_panel
-from reader_prefs import Preferences, FONTS
+from reader_prefs import Preferences, FONTS, THEMES
 from pomodoro import Pomodoro, request_alarm
+from locked_reading import accept_result, arm
 from document_intake import DocumentIntake, has_pending_document
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
@@ -53,12 +54,28 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     hud = cv.Canvas(expand=True, shapes=[])
     layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
     session = SessionClock()
+    screen_meter = Reading({})
+    screen_identity = None
+
+    def current_screen_meter():
+        nonlocal screen_meter, screen_identity
+        identity = (record, state["pages"][state["index"]])
+        if (screen_identity is None or screen_identity[0] is not identity[0]
+                or screen_identity[1] is not identity[1]):
+            screen_identity = identity
+            screen_meter = Reading({})
+        return screen_meter
+
     pomodoro = Pomodoro()
     foreground = True
+    locked_session = None
+    state["android"] = getattr(page,"platform",None) == ft.PagePlatform.ANDROID
 
     def sync_session():
         running = foreground and not (state["catalog"] or state["menu"] or state["finished"])
         session.sync(running, monotonic())
+        if not running:
+            screen_meter.current = None
 
     def update_hud():
         sync_session()
@@ -77,7 +94,10 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     if getattr(page,"platform",None) == ft.PagePlatform.ANDROID:
                         request_alarm(storage,state["pomodoro_sound"])
                 timer = fill, resting, pomodoro.paused
-            draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer)
+            sample = current_screen_meter()
+            rate = round(sample.words*60/sample.seconds) if sample.seconds >= 1 and sample.words else None
+            draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer,
+                     screen=(int(sample.seconds),rate))
 
     async def refresh_hud():
         while True:
@@ -86,8 +106,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             await asyncio.sleep(1)
 
     def on_app_state(e):
-        nonlocal foreground
+        nonlocal foreground, locked_session
         foreground = e.state == ft.AppLifecycleState.RESUME
+        if foreground and storage and locked_session is not None:
+            if accept_result(storage, locked_session, library.books):
+                library.save()
         update_hud()
 
 
@@ -106,13 +129,19 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def current_anchor():
         return line_anchor(state["pages"],state["index"],line_index(state["finger"]))
 
+    def observe_line(row, tokens):
+        now = monotonic()
+        meter.observe(row, tokens, now)
+        if foreground and not (state["menu"] or state["catalog"] or state["finished"]):
+            current_screen_meter().observe(row, tokens, now)
+
     def track(y):
         if in_control_margin(y,state["height"],state["margin"]):
-            meter.observe(None, 0, monotonic())
+            observe_line(None, 0)
         else:
             index = line_index(y)
             absolute = sum(map(len,state["pages"][:state["index"]])) + index
-            meter.observe(absolute, words(state["pages"][state["index"]][index]), monotonic())
+            observe_line(absolute, words(state["pages"][state["index"]][index]))
 
     def update_footer():
         update_end_panel(footer, final_note, end_position, state, meter, end_navigation)
@@ -188,6 +217,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         moved = state["dragging"] or state.get("pan_line") is not None
         state.update(edge_pan=False, dragging=False, pan_line=None, reached_last=False, margin_feedback=False)
         meter.current = None
+        screen_meter.current = None
         if previous is not None and moved:
             state["finger"],state["point"] = previous
             paint_mask()
@@ -241,7 +271,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         state["margin_feedback"] = False
         line_count = len(state["pages"][state["index"]])
         if not state["menu"] and not state["finished"] and was_dragging:
-            meter.observe(None,0,monotonic())
+            observe_line(None,0)
+            update_hud()
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
                 state["finger"] = last_line_finger_y(line_count,state["row"],state["snap"])
@@ -416,6 +447,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             meter.current = None
             size(state["width"],state["height"])
             persist()
+        elif key == "locked_reading" and state["catalog"]:
+            show_catalog()
         elif redraw_text:
             redraw()
         else:
@@ -491,6 +524,43 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             dialog_title="Elegir libro", file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=["pdf","epub"], with_data=True))
 
+    def open_locked_picker(_):
+        nonlocal locked_session
+        if not storage or not state["android"] or not state["locked_reading"]:
+            return
+        if not library.books:
+            page.show_dialog(ft.SnackBar(ft.Text("Primero agrega un PDF o EPUB a tu biblioteca.")))
+            return
+        options = [(key, ft.Checkbox(label=item["title"][:85], value=False))
+                   for key, item in library.ordered_items()]
+        notice = ft.Text("Elige de uno a cinco libros. Su contenido quedará visible sin PIN.", size=12)
+
+        def begin(_):
+            nonlocal locked_session
+            selected = [key for key, check in options if check.value]
+            try:
+                # The catalog isn't laid out with the reader canvas; leave room
+                # for the host's title, selector, and Android safe insets.
+                width = page.width or 360
+                height = max(200, (page.height or 640) - 120)
+                settings = {**state, "cell_factor": FONTS[state["font"]][1], "theme": THEMES[state["theme"]]}
+                locked_session = arm(storage, library.books, selected,
+                                     width=width, height=height, settings=settings)
+            except (OSError, ValueError) as error:
+                notice.value = str(error) if isinstance(error, ValueError) else "No se pudo preparar la sesión."
+                if notice.parent is not None:
+                    notice.update()
+                return
+            page.pop_dialog()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Modo Cacomixtle"),
+            content=ft.Container(width=370,height=270,content=ft.Column(
+                controls=[notice,*[check for _,check in options]],scroll=ft.ScrollMode.AUTO)),
+            actions=[ft.TextButton("Cancelar",on_click=lambda _: page.pop_dialog()),
+                     ft.TextButton("Preparar",on_click=begin)],
+        ))
+
     def show_catalog():
         state["catalog"] = True
         invalidate_taps()
@@ -503,6 +573,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                         ft.Text("Pulso de Lectura", size=24, weight=ft.FontWeight.W_600),
                         ft.Text("Biblioteca", size=13, color="#A3ADB5"),
                     ]),
+                    *([ft.IconButton(icon=ft.Icons.LOCK_OUTLINE, tooltip="Modo Cacomixtle",
+                                     on_click=open_locked_picker)]
+                      if state["android"] and state["locked_reading"] else []),
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
                 ]),
                 catalog_panel(library.ordered_items(), open_book, stats_rows, library.save,

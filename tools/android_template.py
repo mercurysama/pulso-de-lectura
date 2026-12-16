@@ -19,6 +19,10 @@ MANIFEST_FILTER = """            <!-- Pulso: Books opened by an Android document
             </intent-filter>
 """
 
+LOCK_ACTIVITY = """        <activity android:name=".LockedReadingActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.NoActionBar" />
+"""
+
 def overlay(template, output, activity):
     if hashlib.sha256(template).hexdigest() != FLET_TEMPLATE_SHA256:
         raise ValueError("La plantilla Flet no coincide con la versión verificada.")
@@ -32,7 +36,7 @@ def overlay(template, output, activity):
                 anchor = "        </activity>"
                 if manifest.count(anchor) != 1:
                     raise ValueError("Cambió la estructura del manifiesto Flet.")
-                data = manifest.replace(anchor, MANIFEST_FILTER + anchor).encode("utf-8")
+                data = manifest.replace(anchor, MANIFEST_FILTER + anchor + "\n" + LOCK_ACTIVITY).encode("utf-8")
                 count += 1
             elif "/android/app/src/main/kotlin/" in path and path.endswith("/MainActivity.kt"):
                 data = activity
