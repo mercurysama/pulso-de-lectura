@@ -1,4 +1,4 @@
-"""Consume Android's app-private, atomically staged external PDF files."""
+"""Consume Android's app-private, atomically staged external book files."""
 import asyncio
 import json
 import os
@@ -8,18 +8,22 @@ import shutil
 MAX_BYTES = 35 * 1024 * 1024
 ERRORS = {
     "too_large": "Para esta prueba elige un PDF de hasta 35 MB.",
-    "unreadable": "No se pudo abrir el PDF desde el explorador.",
+    "unreadable": "No se pudo abrir el libro desde el explorador.",
 }
 
 def read_packet(packet):
     metadata = json.loads((packet / "document.json").read_text(encoding="utf-8"))
     if "error" in metadata:
         raise ValueError(ERRORS.get(metadata["error"], ERRORS["unreadable"]))
-    with (packet / "document.pdf").open("rb") as stream:
+    payload = packet / "document.bin"
+    if not payload.exists():
+        payload = packet / "document.pdf"  # packet left by v0.2.1 during update
+    with payload.open("rb") as stream:
         content = stream.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         raise ValueError(ERRORS["too_large"])
-    return metadata.get("name") or "Documento.pdf", content
+    extension = "epub" if metadata.get("format") == "epub" else "pdf"
+    return metadata.get("name") or f"Documento.{extension}", content
 
 async def drain_android_pdfs(root, handle_pdf, report_error):
     for packet in sorted(root.glob("ready-*"), key=lambda path: path.name):

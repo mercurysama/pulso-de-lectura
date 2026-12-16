@@ -1,22 +1,28 @@
 # Pulso de Lectura
 
-Lector de prueba para Android en Python y Flet, con máscara negra y punto guía. Funciona sin servidor y procesa el texto de los PDFs en el dispositivo.
+Lector experimental para Android en Python y Flet. Procesa PDF y EPUB en el teléfono sin servidor. Una franja descubre el renglón de lectura mientras el resto del texto queda detrás de una máscara negra.
 
-## Probar v0.2.1
+## Prueba v0.3.0
 
-1. Abre **Mis libros → +** y elige un PDF local con texto seleccionable. También puedes usar **Abrir texto de prueba**.
-2. Arrastra el punto para descubrir un renglón a la vez. Toca a la izquierda o derecha para cambiar de pantalla, o suelta en la franja inferior para avanzar. El doble toque abre el menú.
-3. En el último renglón, suelta el dedo para ver **Fin del texto**, las páginas originales, palabras del documento, ritmo estimado, tiempo activo y palabras medidas (por separado). **Volver a mis libros** regresa al catálogo.
-4. Desde el explorador, elige un PDF → **Abrir con → Pulso de Lectura**. Pruébalo con la app cerrada y también si ya estaba abierta.
-5. Un toque en el título muestra sus datos; dos toques vuelven a abrirlo cerca de la última pantalla guardada. Verifica también que el PDF se pueda abrir en modo avión.
+1. Instala encima de la APK anterior, sin desinstalar, para conservar datos. Abre **Mis libros → +** y selecciona un PDF de texto o un EPUB refluible sin DRM. También puedes usar **Abrir con → Pulso de Lectura** en el explorador.
+2. Vuelve a **Mis libros**. En **Historial de lectura**, lo último que abriste queda arriba. Un toque muestra estadísticas; dos toques abren el título. La versión anterior no guardaba fechas de apertura: los libros antiguos quedan en orden inverso de importación hasta que se reabran.
+3. En el lector, un doble toque abre **Ajustes de lectura**:
+   - **Máscara**: autoenfoque, color de la guía, franja inferior y opacidad.
+   - **Temas**: oscuro, claro, noche cálida, cian o azul. El tema solo cambia el área de lectura; la máscara y la franja inferior siguen negras.
+   - **Texto**: tamaño, tipografía mono, sans o serif, y margen lateral.
+   - **Volver al inicio**, **Mis libros** y **Seguir leyendo** están fuera de las pestañas.
+4. Cambia franja y opacidad, vuelve a leer, cierra la app y ábrela otra vez. Los valores se guardan localmente. La app intenta conservar el punto de lectura cuando cambia el ancho o la tipografía.
+5. Recorre el último renglón y suelta. **Fin del texto** muestra las páginas originales del PDF o las secciones del EPUB, las palabras, el ritmo estimado y el tiempo activo.
 
-La app guarda localmente el texto extraído y los datos básicos de lectura, no una copia permanente del PDF original. Si un PDF de v0.2.0 no muestra el número de páginas, ábrelo otra vez desde su archivo original: se completa ese dato sin borrar su avance. Los documentos que llegan desde el explorador se copian temporalmente al espacio privado de la app y se eliminan de esa bandeja en cuanto se procesan. Las estadísticas se estiman a partir de los renglones que muestra la guía: no todo el tiempo con la app abierta cuenta, y los toques para cambiar de pantalla no suman palabras. La posición y la estimación son aproximadas cuando cambia el tamaño de pantalla.
+Los documentos abiertos desde el explorador se copian a una bandeja privada temporal, se procesan y se eliminan de esa bandeja. Se conserva el texto extraído, no una copia permanente del original. Si un PDF anterior no muestra cuántas páginas tiene, reimporta el mismo archivo para completar el dato sin perder el avance.
 
-Límites de esta prueba: hasta 35 MB y 500 páginas; sin OCR, EPUB ni PDFs con contraseña. El orden de lectura y la eliminación de encabezados o pies son aproximados en documentos con formato complejo. La importación desde el catálogo y el cierre de v0.2.0 se probaron en Android físico; la opción «Abrir con» de v0.2.1 se debe comprobar en el explorador del teléfono.
+### Alcance
+
+Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; EPUB, ajustes y diseño de v0.3.0 aún requieren esa prueba.
 
 ## Compilar y ejecutar pruebas
 
-Usa Python 3.12 o posterior y las versiones fijadas en `pyproject.toml`. Para construir la APK también necesitas el SDK de Android, JDK y el SDK de Flutter compatible con Flet.
+Python 3.12 o posterior y las versiones fijadas en `pyproject.toml`. Para compilar Android hacen falta el SDK de Android, JDK y el SDK de Flutter compatible con Flet.
 
 ```sh
 python -m venv .venv
@@ -26,6 +32,4 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 bash tools/build_android.sh
 ```
 
-El ícono Latido está en `src/assets/icon_android.png`. La compilación local usa una firma de prueba; para actualizar una instalación existente sin desinstalarla, debe coincidir la firma.
-
-El script aplica la incorporación de PDF al manifiesto de Android y a MainActivity sobre la plantilla oficial Flet verificada. Al terminar cada compilación de prueba, actualiza el repositorio privado con el código exacto correspondiente a esa APK. No subas el binario ni la clave de firma al repositorio.
+El script aplica el registro para PDF y EPUB a la plantilla oficial Flet verificada. La compilación local usa una firma de prueba: para actualizar una instalación existente sin desinstalarla, debe coincidir. Actualiza el repositorio privado con el código exacto de cada compilación entregada. No subas la APK ni las claves de firma al repositorio.

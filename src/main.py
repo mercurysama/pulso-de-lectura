@@ -4,15 +4,16 @@ import os
 from pathlib import Path
 from time import monotonic
 from books import Library, Reading, words
+from catalog_view import history_panel
+from reader_prefs import Preferences, THEMES, FONTS, MARKERS
 import flet as ft
 import flet.canvas as cv
 from reader import (FONT, ROW, X_PAD, TOP, FINGER, MARGIN, MIN_MARGIN, MAX_MARGIN,
-                    SAMPLE, paginate, next_page, aperture, in_control_margin, last_line_finger_y)
+                    SAMPLE, paginate, next_page, aperture, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor)
 
 BG = "#101820"
 INK = "#EDF4F6"
 ACCENT = "#4DD5CF"
-MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF57"}
 START_Y = TOP + ROW + FINGER
 POINT_RADIUS, POINT_OFFSET, MASK_OPACITY = 9, 12, 90
 
@@ -21,19 +22,20 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     page.bgcolor = BG
     page.padding = 0
     page.spacing = 0
-    page.fonts = {"GuiaMono": "DejaVuSansMono.ttf"}
+    page.fonts = {"GuiaMono": "DejaVuSansMono.ttf", "GuiaSans": "DejaVuSans.ttf", "GuiaSerif": "DejaVuSerif.ttf"}
     page.theme = ft.Theme(color_scheme_seed=ACCENT, font_family="GuiaMono")
     page.dark_theme = ft.Theme(color_scheme_seed=ACCENT, font_family="GuiaMono")
     page.theme_mode = ft.ThemeMode.DARK
     state = dict(width=360, height=640, pages=[], index=0, snap=True, finger=START_Y, point=None, dragging=False, marker="Rojo", margin=MARGIN, opacity=MASK_OPACITY, menu=False)
-    library = Library(os.environ.get("FLET_APP_STORAGE_DATA") if start_in_catalog else None)
+    storage = os.environ.get("FLET_APP_STORAGE_DATA") if start_in_catalog else None
+    library = Library(storage)
+    prefs = Preferences(storage)
+    state.update(prefs.values, row=ROW)
     record = {"title":"Texto de prueba", "text":SAMPLE}
     meter = Reading(record)
     state.update(catalog=False, finished=False, reached_last=False)
-    style = ft.TextStyle(size=FONT, color=INK, font_family="GuiaMono")
     sheet = cv.Canvas(expand=True, shapes=[])
     shade = cv.Canvas(expand=True, shapes=[])
-    menu_title = ft.Text()
     layer = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
         ft.Container(bgcolor=BG, expand=True, content=sheet),
         ft.TransparentPointer(expand=True, content=shade),
@@ -54,11 +56,15 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     def persist():
         meter.persist()
         record["page"] = state["index"]
+        record["anchor"] = current_anchor()
         library.save()
 
     def line_index(y):
         count = len(state["pages"][state["index"]])
-        return max(0, min(count-1, int((aperture(y,count,True)[0]-TOP)//ROW)))
+        return max(0, min(count-1, int((aperture(y,count,True,state["row"])[0]-TOP)//state["row"])))
+
+    def current_anchor():
+        return line_anchor(state["pages"],state["index"],line_index(state["finger"]))
 
     def track(y):
         if in_control_margin(y,state["height"],state["margin"]):
@@ -70,19 +76,23 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def update_footer():
         footer.visible = state["finished"] and state["height"] >= 300
-        footer.top = TOP + ROW*len(state["pages"][state["index"]]) + 4
+        footer.top = TOP + state["row"]*len(state["pages"][state["index"]]) + 4
         final_note.controls = stats_rows(meter)
         if footer.parent is not None:
             footer.update()
 
     def redraw():
+        background, ink = THEMES[state["theme"]]
+        style = ft.TextStyle(size=state["font_size"], color=ink, font_family=FONTS[state["font"]][0])
+        layer.controls[0].bgcolor = background
+        row = state["row"]
         sheet.shapes = [
-            cv.Text(x=X_PAD, y=TOP + ROW*i + ROW/2, value=line, style=style,
+            cv.Text(x=state["padding"], y=TOP + row*i + row/2, value=line, style=style,
                     alignment=ft.Alignment.CENTER_LEFT, max_lines=1)
             for i, line in enumerate(state["pages"][state["index"]])
         ]
         if sheet.parent is not None:
-            sheet.update()
+            layer.controls[0].update()
         paint_mask()
         update_footer()
 
@@ -96,10 +106,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             if in_control_margin(y, state["height"], state["margin"]):
                 items = [cv.Rect(x=0, y=0, width=state["width"], height=state["height"], paint=opaque)]
             else:
-                a, b = aperture(y, count, state["snap"])
+                a, b = aperture(y, count, state["snap"], state["row"])
                 items = [cv.Rect(x=0, y=0, width=state["width"], height=a, paint=translucent),
                          cv.Rect(x=0, y=b, width=state["width"], height=max(0,state["height"]-b), paint=translucent)]
-            x, point_y = state["point"] or (state["width"]/2, START_Y)
+                items.append(cv.Rect(x=0,y=state["height"]-state["margin"],width=state["width"],
+                                     height=state["margin"],paint=opaque))
+            x, point_y = state["point"] or (state["width"]/2, y)
             x = max(POINT_RADIUS, min(state["width"]-POINT_RADIUS, x))
             point_y = max(POINT_RADIUS, min(state["height"]-POINT_RADIUS, point_y))
             items.append(cv.Circle(x=x, y=point_y, radius=POINT_RADIUS,
@@ -109,18 +121,19 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             shade.update()
 
     def size(w, h, update=True):
-        old_rows = state["pages"]
-        old_i = state["index"]
-        anchor = sum(map(len,old_rows[:old_i])) + (max(0,int((aperture(state["finger"], len(old_rows[old_i]), True)[0]-TOP)//ROW)) if old_rows and state["finger"] is not None else 0)
-        pages = paginate(record["text"],w,h,state["margin"])
+        anchor = current_anchor() if state["pages"] else 0
+        row = max(24, state["font_size"] + 15)
+        pages = paginate(record["text"],w,h,state["margin"],font_size=state["font_size"],
+                         padding=state["padding"],row_height=row,cell_factor=FONTS[state["font"]][1])
         if h >= 300:
-            capacity = max(1,int((h-TOP-252)//ROW))
+            capacity = max(1,int((h-TOP-252)//row))
             if len(pages[-1]) > capacity:
                 pages[-1:] = [pages[-1][:-capacity],pages[-1][-capacity:]]
-        state.update(width=w, height=h, pages=pages, index=0, finger=START_Y, point=None, dragging=False)
-        while state["index"] < len(state["pages"])-1 and anchor >= len(state["pages"][state["index"]]):
-            anchor -= len(state["pages"][state["index"]])
-            state["index"] += 1
+        index, line = resolve_anchor(pages,anchor)
+        if state["finished"]:
+            index,line = len(pages)-1,max(0,len(pages[-1])-1)
+        state.update(width=w,height=h,pages=pages,index=index,row=row,
+                     finger=last_line_finger_y(line+1,row),point=None,dragging=False)
         if update:
             redraw()
 
@@ -148,7 +161,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             follow(e)
 
     def start_page():
-        state.update(finger=START_Y, point=None, dragging=False, finished=False)
+        state.update(finger=last_line_finger_y(1,state["row"]), point=None, dragging=False, finished=False)
         redraw()
 
     def pan_end(_):
@@ -161,7 +174,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             meter.observe(None,0,monotonic())
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
-                state["finger"] = last_line_finger_y(line_count)
+                state["finger"] = last_line_finger_y(line_count,state["row"])
                 state["finished"] = True
                 record["finished"] = True
                 paint_mask()
@@ -192,47 +205,60 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         dismissed()
         page.pop_dialog()
 
-    def switch_mode(e):
-        state["snap"] = e.control.value
-        paint_mask()
-
-    def set_marker(e):
-        state["marker"] = e.control.value or "Rojo"
-        paint_mask()
-
-    def set_opacity(e):
-        state["opacity"] = int(e.control.value)
-        paint_mask()
-
-    def set_margin(e):
-        state["margin"] = int(e.control.value)
-        size(state["width"], state["height"])
+    def set_pref(key, value, reflow=False, redraw_text=False):
+        state[key] = value
+        prefs.save(state)
+        state.update(prefs.values)
+        if reflow:
+            meter.current = None
+            size(state["width"],state["height"])
+            persist()
+        elif redraw_text:
+            redraw()
+        else:
+            paint_mask()
 
     def restart(_):
         state["index"] = 0
         close_menu()
         start_page()
+        persist()
 
     def double_tap(_):
         if state["menu"]:
             return
         state["menu"] = True
         paint_mask()
-        menu_title.value = f"Pantalla {state['index'] + 1} de {len(state['pages'])} · {record['title']}"
-        page.show_dialog(ft.AlertDialog(
-            modal=True,
-            on_dismiss=dismissed,
-            title=ft.Text("Prueba de lectura"),
-            content=ft.Column(tight=True, scroll=ft.ScrollMode.AUTO, controls=[
-                menu_title,
-                ft.Switch(label="Autoenfoque",value=state["snap"],on_change=switch_mode),
-                ft.Dropdown(label="Color del punto",value=state["marker"], options=[ft.DropdownOption(key=name) for name in MARKERS],on_select=set_marker),
-                ft.Text("Altura del margen de control"),
-                ft.Slider(min=MIN_MARGIN,max=MAX_MARGIN,divisions=12,value=state["margin"],label="{value} dp",on_change_end=set_margin),
-                ft.Text("Opacidad de la máscara negra"),
-                ft.Slider(min=90,max=100,divisions=2,value=state["opacity"],label="{value} %",on_change_end=set_opacity),
-                ft.Text("Al soltar en el margen negro, empieza la página siguiente."),
+        def dropdown(label,key,options,reflow=False,redraw_text=False):
+            return ft.Dropdown(label=label,value=state[key],
+                options=[ft.DropdownOption(key=name) for name in options],
+                on_select=lambda e: set_pref(key,e.control.value,reflow,redraw_text))
+
+        def slider(key,low,high,divisions,unit,reflow=False):
+            return ft.Slider(min=low,max=high,divisions=divisions,value=state[key],label="{value} "+unit,
+                on_change_end=lambda e: set_pref(key,int(e.control.value),reflow))
+
+        def body(*controls):
+            return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
+
+        tabs = ft.Tabs(length=3,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+            ft.TabBar(tabs=[ft.Tab(label=name) for name in ("Máscara","Temas","Texto")]),
+            ft.TabBarView(expand=True,controls=[
+                body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
+                     dropdown("Color del punto","marker",MARKERS),
+                     ft.Text("Altura del margen de control"),slider("margin",MIN_MARGIN,MAX_MARGIN,12,"dp",True),
+                     ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%")),
+                body(dropdown("Tema de lectura","theme",THEMES,redraw_text=True),
+                     ft.Text("El tema solo cambia el área del texto.")),
+                body(dropdown("Tipografía","font",FONTS,reflow=True),
+                     ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
+                     ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
             ]),
+        ]))
+        page.show_dialog(ft.AlertDialog(
+            modal=True,on_dismiss=dismissed,title=ft.Text("Ajustes de lectura"),
+            content=ft.Container(width=430,height=max(96,min(360,state["height"]-205)),
+                                 content=tabs),
             actions=[ft.TextButton("Volver al inicio",on_click=restart), ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())), ft.TextButton("Seguir leyendo",on_click=close_menu)],
         ))
 
@@ -243,11 +269,17 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def open_book(key=None):
         nonlocal record, meter
+        if key:
+            library.mark_opened(key)
         record = library.books[key] if key else {"title":"Texto de prueba","text":SAMPLE}
         meter = Reading(record)
         state.update(catalog=False, pages=[], index=0, finished=False)
         size(state["width"],state["height"],update=False)
-        state["index"] = min(len(state["pages"])-1,record.get("page",0))
+        if isinstance(record.get("anchor"),int):
+            state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))
+            state["finger"] = last_line_finger_y(line+1,state["row"])
+        else:
+            state["index"] = min(len(state["pages"])-1,record.get("page",0))
         safe.content = gesture
         safe.update()
         redraw()
@@ -255,14 +287,14 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     import_lock = asyncio.Lock()
 
     def report_error(error):
-        message = str(error) if isinstance(error,(str,ValueError)) else "No se pudo abrir ese PDF."
+        message = str(error) if isinstance(error,(str,ValueError)) else "No se pudo abrir ese libro."
         page.show_dialog(ft.AlertDialog(title=ft.Text("No se pudo importar"), content=ft.Text(message),
                                        actions=[ft.TextButton("Cerrar",on_click=lambda _: page.pop_dialog())]))
 
     async def handle_pdf(name, data):
         try:
             if len(data) > 35*1024*1024:
-                raise ValueError("Para esta prueba elige un PDF de hasta 35 MB.")
+                raise ValueError("Para esta prueba elige un PDF o EPUB de hasta 35 MB.")
             async with import_lock:
                 key = await asyncio.to_thread(library.add, name, data)
                 open_book(key)
@@ -273,13 +305,13 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     async def import_pdf(_):
         try:
-            files = await picker.pick_files(dialog_title="Elegir PDF", file_type=ft.FilePickerFileType.CUSTOM,
-                                            allowed_extensions=["pdf"], with_data=True)
+            files = await picker.pick_files(dialog_title="Elegir libro", file_type=ft.FilePickerFileType.CUSTOM,
+                                            allowed_extensions=["pdf","epub"], with_data=True)
             if not files:
                 return
             file = files[0]
             if file.size > 35*1024*1024:
-                raise ValueError("Para esta prueba elige un PDF de hasta 35 MB.")
+                raise ValueError("Para esta prueba elige un PDF o EPUB de hasta 35 MB.")
             data = bytes(file.bytes) if file.bytes else await asyncio.to_thread(Path(file.path).read_bytes)
             await handle_pdf(file.name, data)
         except Exception as exc:
@@ -287,23 +319,14 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def show_catalog():
         state["catalog"] = True
-        entries = []
-        for key, item in library.books.items():
-            details = ft.Column(controls=stats_rows(Reading(item)), tight=True, spacing=2, visible=False)
-            def toggle(_, detail=details):
-                detail.visible = not detail.visible
-                detail.update()
-            entries.append(ft.GestureDetector(on_tap=toggle,on_double_tap=lambda _, k=key: open_book(k),
-                content=ft.Container(padding=8, content=ft.Column(controls=[ft.Text(item["title"]),details]))))
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
             ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
                 ft.Text("Mis libros", size=24),
                 ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
-                *([ft.Text("Toca un título para ver sus datos. Doble toque para abrir.")] if entries else []),
-                *entries,
+                history_panel(library.ordered_items(), open_book, stats_rows),
             ])),
             ft.Container(bottom=16, right=16, content=ft.FloatingActionButton(
-                icon=ft.Icons.ADD, tooltip="Abrir PDF",on_click=import_pdf)),
+                icon=ft.Icons.ADD, tooltip="Abrir PDF o EPUB",on_click=import_pdf)),
         ])
         safe.update()
 

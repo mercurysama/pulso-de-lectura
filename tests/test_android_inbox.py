@@ -39,5 +39,21 @@ class AndroidInboxTest(unittest.IsolatedAsyncioTestCase):
                 self.fail("a failed packet must not reach the PDF parser")
 
             await drain_android_pdfs(Path(work), handle, errors.append)
-            self.assertEqual(errors, ["No se pudo abrir el PDF desde el explorador."])
+            self.assertEqual(errors, ["No se pudo abrir el libro desde el explorador."])
+            self.assertFalse(ready.exists())
+
+    async def test_epub_packet_uses_generic_payload_and_extension(self):
+        with tempfile.TemporaryDirectory() as work:
+            ready = Path(work) / "ready-epub"
+            ready.mkdir()
+            (ready / "document.json").write_text(json.dumps({"format": "epub"}), encoding="utf-8")
+            (ready / "document.bin").write_bytes(b"PK\x03\x04sample")
+            opened, errors = [], []
+
+            async def handle(name, data):
+                opened.append((name, data))
+
+            await drain_android_pdfs(Path(work), handle, errors.append)
+            self.assertEqual(opened, [("Documento.epub", b"PK\x03\x04sample")])
+            self.assertFalse(errors)
             self.assertFalse(ready.exists())

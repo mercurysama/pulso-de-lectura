@@ -18,9 +18,9 @@ Volvió entonces la luz. Las hojas dibujaban figuras sobre el agua, y cada figur
 Al regresar a casa, la piedra seguía en su bolsillo. La dejó junto a la ventana y abrió el cuaderno. Escribió el nombre del sendero, la fecha y una sola palabra: mañana."""
 
 
-def paginate(text, width, height, margin=MARGIN):
-    cols = max(8, math.floor((width - 2 * X_PAD) / CELL))
-    rows = max(1, math.floor((height - TOP - FINGER - GAP - margin) / ROW))
+def paginate(text, width, height, margin=MARGIN, *, font_size=FONT, padding=X_PAD, row_height=ROW, cell_factor=.62):
+    cols = max(8, math.floor((width - 2 * padding) / (font_size * cell_factor)))
+    rows = max(1, math.floor((height - TOP - FINGER - GAP - margin) / row_height))
     lines = []
     for paragraph in text.split("\n\n"):
         if lines:
@@ -34,18 +34,38 @@ def next_page(index, count, local_x, width):
     return min(count - 1, max(0, index + (1 if local_x >= width / 2 else -1)))
 
 
-def aperture(finger_y, line_count, snap):
+def aperture(finger_y, line_count, snap, row_height=ROW):
     if not line_count:
         return TOP, TOP
-    maximum = TOP + (line_count - 1) * ROW
-    start = min(maximum, max(TOP, finger_y - FINGER - ROW))
+    maximum = TOP + (line_count - 1) * row_height
+    start = min(maximum, max(TOP, finger_y - FINGER - row_height))
     if snap:
-        start = TOP + int((start - TOP) // ROW) * ROW
-    return start, start + ROW
+        start = TOP + int((start - TOP) // row_height) * row_height
+    return start, start + row_height
 
 
-def last_line_finger_y(line_count):
-    return TOP + line_count * ROW + FINGER
+def last_line_finger_y(line_count, row_height=ROW):
+    return TOP + line_count * row_height + FINGER
 
 def in_control_margin(finger_y, height, margin=MARGIN):
     return finger_y is not None and finger_y >= height - margin
+
+
+def text_units(line):
+    """Non-space offsets survive wraps and paragraph indentation."""
+    return sum(not char.isspace() for char in line)
+
+
+def line_anchor(pages, page_index, row_index):
+    return (sum(text_units(line) for page in pages[:page_index] for line in page)
+            + sum(text_units(line) for line in pages[page_index][:row_index])) if pages else 0
+
+
+def resolve_anchor(pages, anchor):
+    for page_index,page in enumerate(pages):
+        for row_index,line in enumerate(page):
+            length = text_units(line)
+            if anchor < length:
+                return page_index,row_index
+            anchor -= length
+    return len(pages)-1,max(0,len(pages[-1])-1)

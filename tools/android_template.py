@@ -1,4 +1,4 @@
-"""Add a PDF VIEW handler to the official, pinned Flet Android build template."""
+"""Add PDF/EPUB VIEW handlers to the official, pinned Flet Android build template."""
 import argparse
 import hashlib
 from io import BytesIO
@@ -8,12 +8,14 @@ from zipfile import ZipFile
 
 FLET_TEMPLATE_URL = "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-build-template.zip"
 FLET_TEMPLATE_SHA256 = "95b432e8408a0a279539c37c883cc602f9d6e856e0d2a768fb3ba5b53064de12"
-MANIFEST_FILTER = """            <!-- Pulso: PDF opened by an Android document provider. -->
+MANIFEST_FILTER = """            <!-- Pulso: Books opened by an Android document provider. -->
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" android:mimeType="application/pdf" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/epub+zip" />
             </intent-filter>
 """
 

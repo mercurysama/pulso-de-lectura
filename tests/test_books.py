@@ -70,7 +70,7 @@ class TestBooks(unittest.TestCase):
             main(page)
             button = page.root.content.controls[-1].content
             self.assertIsInstance(button,ft.FloatingActionButton)
-            self.assertEqual(button.tooltip,"Abrir PDF")
+            self.assertEqual(button.tooltip,"Abrir PDF o EPUB")
             asyncio.run(button.on_click(None))
             gesture = page.root.content
             lines = gesture.content.controls[0].content.shapes

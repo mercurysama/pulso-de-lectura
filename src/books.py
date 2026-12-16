@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import re
+from epub_reader import extract_epub
 
 def extract_pdf(data):
     from pypdf import PdfReader
@@ -47,17 +48,34 @@ class Library:
 
     def add(self, name, data):
         key = sha256(data).hexdigest()
-        if key not in self.books:
+        epub = data.startswith(b"PK") or Path(name).suffix.lower() == ".epub"
+        if key not in self.books and epub:
+            title, text, chapters = extract_epub(data)
+            self.books[key] = {"title": title or Path(name).stem, "text": text,
+                               "format": "epub", "epub_chapters": chapters,
+                               "document_words": words(text)}
+            self.save()
+        elif key not in self.books:
             text, page_count = extract_pdf(data)
             self.books[key] = {"title": Path(name).stem, "text": text,
-                               "pdf_pages": page_count, "document_words": words(text)}
+                               "format": "pdf", "pdf_pages": page_count, "document_words": words(text)}
             self.save()
-        elif "pdf_pages" not in self.books[key]:
+        elif not epub and "pdf_pages" not in self.books[key]:
             _, page_count = extract_pdf(data)
             entry = self.books[key]
             entry.update(pdf_pages=page_count, document_words=words(entry["text"]))
             self.save()
         return key
+
+    def mark_opened(self, key):
+        if key in self.books:
+            opened = max((x.get("opened_order", 0) for x in self.books.values()), default=0)
+            self.books[key]["opened_order"] = opened + 1
+            self.save()
+
+    def ordered_items(self):
+        return sorted(reversed(list(self.books.items())),
+                      key=lambda item: item[1].get("opened_order", 0), reverse=True)
 
     def save(self):
         if self.directory:
@@ -100,8 +118,11 @@ class Reading:
         seconds = round(self.seconds)
         rate = str(round(self.words * 60 / self.seconds)) if self.seconds and self.words else "Sin datos"
         duration = f"{seconds//3600} h {(seconds//60)%60:02d} min {seconds%60:02d} s" if seconds >= 3600 else f"{seconds//60} min {seconds%60:02d} s"
+        extent = (("Secciones del EPUB", str(self.record.get("epub_chapters", "No disponible")))
+                  if self.record.get("format") == "epub" else
+                  ("Páginas del PDF", str(pages) if pages is not None else "No disponible"))
         return [
-            ("Páginas del PDF", str(pages) if pages is not None else "No disponible"),
+            extent,
             ("Palabras del documento", str(total_words)),
             ("Palabras/minuto (est.)", rate),
             ("Tiempo activo", duration),

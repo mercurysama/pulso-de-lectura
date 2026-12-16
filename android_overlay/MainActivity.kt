@@ -25,17 +25,23 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) receivePdf(intent)
+        if (savedInstanceState == null) receiveBook(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        receivePdf(intent)
+        receiveBook(intent)
     }
 
-    private fun receivePdf(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW || intent.type != "application/pdf") return
+    private fun receiveBook(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val extension = when (intent.type) {
+            "application/pdf" -> "pdf"
+            "application/epub+zip" -> "epub"
+            else -> return
+        }
+        val fallbackName = "Documento." + extension
         val uri = intent.data ?: return
         if (uri.scheme != "content") return
         val ctx = applicationContext
@@ -48,16 +54,16 @@ class MainActivity : FlutterFragmentActivity() {
                     (it.name.startsWith("tmp-") || it.name.startsWith("ready-")) &&
                     it.lastModified() < cutoff
                 }?.forEach { it.deleteRecursively() }
-                val id = UUID.randomUUID().toString()
+                val id = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString()
                 val staging = File(root, "tmp-" + id)
                 if (!staging.mkdir()) return@execute
-                val payload = File(staging, "document.pdf")
+                val payload = File(staging, "document.bin")
                 try {
                     val name = try {
                         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-                            ?.take(200)?.takeIf { it.isNotBlank() } ?: "Documento.pdf"
-                    } catch (_: Exception) { "Documento.pdf" }
+                            ?.take(200)?.takeIf { it.isNotBlank() } ?: fallbackName
+                    } catch (_: Exception) { fallbackName }
                     var error: String? = null
                     try {
                         val stream = ctx.contentResolver.openInputStream(uri) ?: throw IOException()
@@ -81,19 +87,19 @@ class MainActivity : FlutterFragmentActivity() {
                         error = "unreadable"
                     }
                     if (error != null) payload.delete()
-                    val metadata = JSONObject().put("name", name)
+                    val metadata = JSONObject().put("name", name).put("format", extension)
                     if (error != null) metadata.put("error", error)
                     File(staging, "document.json").writeText(metadata.toString(), Charsets.UTF_8)
                     if (!staging.renameTo(File(root, "ready-" + id))) throw IOException()
                 } catch (_: Exception) {
                     staging.deleteRecursively()
                     runOnUiThread {
-                        Toast.makeText(ctx, "No se pudo abrir ese PDF.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "No se pudo abrir ese libro.", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
         } catch (_: RejectedExecutionException) {
-            Toast.makeText(ctx, "Espera a que terminen de abrirse los PDF.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "Espera a que terminen de abrirse los libros.", Toast.LENGTH_SHORT).show()
         }
     }
 }
