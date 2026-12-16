@@ -7,6 +7,8 @@ from pulso_version import VERSION
 from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, THEMES
 
 POINT_RADIUS = 9
+FOCUS_SLIDER_COLOR = "#F07870"
+REST_SLIDER_COLOR = "#8AC47B"
 HUD_STYLE = ft.TextStyle(size=11, color="#A3ADB5", font_family="GuiaMono")
 
 def stats_rows(reading):
@@ -89,13 +91,19 @@ TOMATO_ROWS = (
 )
 
 
+def hud_center_y(height, margin):
+    # Anchor to the upper edge of the strip, not its center. Leave the
+    # remaining space below the indicators for the Android navigation bar.
+    return height - margin + 12
+
+
 def tomato_center(width, height, margin):
-    return width / 2 + 34, height - margin / 2
+    return width / 2 + 34, hud_center_y(height, margin)
 
 
 def tomato_hit(x, y, width, height, margin):
-    cx, _ = tomato_center(width, height, margin)
-    return abs(x - cx) <= 20 and height - margin <= y <= height
+    cx, cy = tomato_center(width, height, margin)
+    return abs(x - cx) <= 20 and max(height - margin, cy - 16) <= y <= min(height, cy + 16)
 
 
 def tomato_shapes(x, y, fill, resting, paused=False):
@@ -124,7 +132,7 @@ def tomato_shapes(x, y, fill, resting, paused=False):
 
 
 def draw_hud(hud, state, seconds, local_time, timer=None):
-    y = state["height"] - state["margin"] / 2
+    y = hud_center_y(state["height"], state["margin"])
     values = (
         (10, local_time, ft.Alignment.CENTER_LEFT),
         (state["width"] / 2 - (10 if timer else 0), f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}", ft.Alignment.CENTER),
@@ -151,6 +159,29 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
         return ft.Slider(min=low,max=high,divisions=divisions,value=state[key],label="{value} "+unit,
             on_change_end=lambda e: set_pref(key,int(e.control.value),reflow))
 
+    def duration(label, key, high, color):
+        amount = ft.Text(f"{state[key]} min", color=color, size=13)
+        def show_amount(value):
+            amount.value = f"{round(value)} min"
+            if amount.parent is not None:
+                amount.update()
+
+        def save_duration(e):
+            minutes = round(e.control.value)
+            show_amount(minutes)
+            set_pref(key, minutes)
+
+        return ft.Column(spacing=0, controls=[
+            ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                ft.Text(label, expand=True, size=13), amount,
+            ]),
+            ft.Slider(min=1, max=high, divisions=high-1, value=state[key],
+                      label="{value} min", round=0,
+                      active_color=color, thumb_color=color,
+                      on_change=lambda e: show_amount(e.control.value),
+                      on_change_end=save_duration),
+        ])
+
     def body(*controls):
         return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
@@ -175,10 +206,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),
                  ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Pulso vibra al cambiar de fase."),
-                 ft.Text("Minutos de lectura"),slider("focus_minutes",1,60,59,"min"),
-                 ft.Text("Minutos de descanso corto"),slider("break_minutes",1,30,29,"min"),
+                 duration("Lectura (cada pomodoro)", "focus_minutes", 60, FOCUS_SLIDER_COLOR),
+                 duration("Descanso corto", "break_minutes", 30, REST_SLIDER_COLOR),
+                 duration("Descanso largo", "long_break_minutes", 60, REST_SLIDER_COLOR),
                  ft.Text("Bloques de lectura antes del descanso largo"),slider("focus_blocks",2,8,6,""),
-                 ft.Text("Minutos de descanso largo"),slider("long_break_minutes",1,60,59,"min"),
                  dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS)),
             body(ft.Text("Pulso de Lectura",size=18),
                  ft.Text(f"Versión {VERSION}",size=14,selectable=True),

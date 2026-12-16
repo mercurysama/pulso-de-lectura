@@ -5,6 +5,7 @@ import flet as ft
 import flet.canvas as cv
 from main import main, POINT_OFFSET, START_Y, POINT_RADIUS
 from reader import TOP, ROW, last_line_finger_y
+from reader_view import FOCUS_SLIDER_COLOR, REST_SLIDER_COLOR, settings_dialog, tomato_center, tomato_hit
 
 class PageFake:
     width, height = 360, 640
@@ -191,10 +192,10 @@ class FletBindingTest(unittest.TestCase):
         switch.on_change(SimpleNamespace(control=switch))
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
         before = self.current_text()
-        self.gesture.on_tap_up(at(214,624))
+        self.gesture.on_tap_up(at(*tomato_center(360,640,32)))
         self.assertTrue(any(isinstance(s,cv.Rect) and s.paint.color == "#F0F2F5" for s in info.shapes))
         self.assertEqual(self.current_text(),before)
-        self.gesture.on_tap_up(at(214,624))
+        self.gesture.on_tap_up(at(*tomato_center(360,640,32)))
         self.assertFalse(any(isinstance(s,cv.Rect) and s.paint.color == "#F0F2F5" for s in info.shapes))
         self.assertEqual(self.current_text(),before)
 
@@ -213,7 +214,48 @@ class FletBindingTest(unittest.TestCase):
         slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
-        self.assertEqual([item.y for item in info.shapes], [604, 604, 604])
+        self.assertEqual([item.y for item in info.shapes], [580, 580, 580])
+
+    def test_pomodoro_sliders_display_and_save_minutes_independently(self):
+        from tempfile import TemporaryDirectory
+        from reader_prefs import Preferences
+        with TemporaryDirectory() as directory:
+            prefs = Preferences(directory)
+            state = {**prefs.values, "catalog": True, "height": 640}
+            def save(key, value):
+                state[key] = value
+                prefs.save(state)
+            def controls():
+                dialog = settings_dialog(
+                    state, set_pref=save, bookmark_controls=lambda: [],
+                    page_slider=None, dismissed=None, close_menu=None,
+                    show_catalog=None, exit_app=None)
+                return settings_tabs(dialog).content.controls[1].controls[5].content.controls
+            for index, value, color in ((2, 31, FOCUS_SLIDER_COLOR),
+                                        (3, 8, REST_SLIDER_COLOR),
+                                        (4, 21, REST_SLIDER_COLOR)):
+                label, knob = controls()[index].controls
+                self.assertEqual((knob.active_color, knob.thumb_color), (color, color))
+                knob.value = value
+                event = SimpleNamespace(control=knob)
+                knob.on_change(event)
+                self.assertEqual(label.controls[1].value, f"{value} min")
+                knob.on_change_end(event)
+            restarted = Preferences(directory)
+            self.assertEqual([restarted.values[k] for k in
+                             ("focus_minutes","break_minutes","long_break_minutes")], [31,8,21])
+            self.assertFalse(restarted.values["pomodoro"])
+            state.update(restarted.values)
+            self.assertEqual([controls()[i].controls[0].controls[1].value for i in (2,3,4)],
+                             ["31 min","8 min","21 min"])
+
+    def test_tomato_touch_area_tracks_top_of_strip(self):
+        for margin in (24, 32, 72):
+            x, y = tomato_center(360,640,margin)
+            self.assertEqual(y,640-margin+12)
+            self.assertTrue(tomato_hit(x,y,360,640,margin))
+            self.assertFalse(tomato_hit(x,639-margin,360,640,margin))
+        self.assertFalse(tomato_hit(x,639,360,640,72))
 
     def test_resize_and_last_line(self):
         self.text.on_resize(SimpleNamespace(width=710,height=350))
