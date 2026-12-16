@@ -85,4 +85,4 @@ class TestBooks(unittest.TestCase):
             self.assertEqual(len(footer.content.controls[1].controls),5)
             self.assertEqual(footer.content.controls[1].controls[0].value,"Páginas del PDF: 1")
             footer.content.controls[-1].on_click(None)
-            self.assertEqual(page.root.content.controls[0].content.controls[0].value, "Mis libros")
+            self.assertEqual(page.root.content.controls[0].content.controls[0].controls[0].value, "Mis libros")

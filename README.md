@@ -2,14 +2,15 @@
 
 Lector experimental para Android en Python y Flet. Procesa PDF y EPUB en el teléfono sin servidor. Una franja descubre el renglón de lectura mientras el resto del texto queda detrás de una máscara negra.
 
-## Prueba v0.3.1
+## Prueba v0.3.2
 
 1. Instala encima de la APK anterior, sin desinstalar, para conservar datos. Abre **Mis libros → +** y selecciona un PDF de texto o un EPUB refluible sin DRM. También puedes usar **Abrir con → Pulso de Lectura** en el explorador.
-2. Vuelve a **Mis libros**. En **Historial de lectura**, lo último que abriste queda arriba. Un toque muestra estadísticas; dos toques abren el título. La versión anterior no guardaba fechas de apertura: los libros antiguos quedan en orden inverso de importación hasta que se reabran.
+2. Cierra y vuelve a abrir la app: aparece Latido al cargar y, por defecto, Pulso retoma el último libro en el renglón guardado. Un archivo abierto desde el explorador tiene prioridad. Vuelve a **Mis libros** desde el menú de lectura. En **Historial de lectura**, lo último que abriste queda arriba. Un toque muestra estadísticas; dos toques abren el título. La versión anterior no guardaba fechas de apertura: los libros antiguos quedan en orden inverso de importación hasta que se reabran.
 3. En el lector, un doble toque abre **Ajustes de lectura**:
    - **Máscara**: autoenfoque, color de la guía, franja inferior y opacidad.
    - **Temas**: oscuro, claro, noche cálida, cian o azul. El tema solo cambia el área de lectura; la máscara y la franja inferior siguen negras.
    - **Texto**: tamaño, tipografía mono, sans o serif, y margen lateral.
+   - **Inicio**: desactiva **Reabrir el último libro** para arrancar en **Mis libros**. También puedes llegar a este ajuste desde el engrane del catálogo.
    - **Volver al inicio**, **Mis libros** y **Seguir leyendo** están fuera de las pestañas.
 4. Cambia franja y opacidad, vuelve a leer, cierra la app y ábrela otra vez. Los valores se guardan localmente. La app intenta conservar el punto de lectura cuando cambia el ancho o la tipografía.
 5. En una pantalla intermedia, al arrastrar dentro de la franja inferior se emite un toque háptico corto, una vez por gesto, si el dispositivo y sus ajustes lo permiten. La página cambia solo al soltar en la franja.
@@ -19,7 +20,7 @@ Los documentos abiertos desde el explorador se copian a una bandeja privada temp
 
 ### Alcance
 
-Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; EPUB, ajustes y diseño de v0.3.0 aún requieren esa prueba.
+Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; Los temas, las pestañas y el panel de libros se verificaron en Android; también la vibración de v0.3.1. La reapertura y la pantalla de arranque de v0.3.2 aún deben probarse en el teléfono.
 
 ## Compilar y ejecutar pruebas
 

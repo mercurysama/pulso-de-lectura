@@ -112,7 +112,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         tabs = self.page.dialog.content.content
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Temas","Texto"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Temas","Texto","Inicio"])
         view = tabs.content.controls[1]
         theme = view.controls[1].content.controls[0]
         theme.value = "Noche cálida"

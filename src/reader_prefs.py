@@ -16,13 +16,13 @@ FONTS = {
 }
 MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF57"}
 DEFAULTS = dict(snap=True,marker="Rojo",margin=32,opacity=90,theme="Oscuro",
-                font="Monoespaciada",font_size=17,padding=20)
+                font="Monoespaciada",font_size=17,padding=20,reopen_last=True)
 
 def validate(raw):
     result = dict(DEFAULTS)
     if not isinstance(raw,dict):
         return result
-    for key, allowed in {"snap":(True,False), "marker":MARKERS, "theme":THEMES, "font":FONTS,
+    for key, allowed in {"snap":(True,False), "reopen_last":(True,False), "marker":MARKERS, "theme":THEMES, "font":FONTS,
                          "opacity":(90,95,100),"margin":range(24,73),
                          "font_size":range(12,33),"padding":range(8,37)}.items():
         value = raw.get(key)

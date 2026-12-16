@@ -257,8 +257,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         def body(*controls):
             return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
-        tabs = ft.Tabs(length=3,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
-            ft.TabBar(tabs=[ft.Tab(label=name) for name in ("Máscara","Temas","Texto")]),
+        tabs = ft.Tabs(length=4,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+            ft.TabBar(tabs=[ft.Tab(label=name) for name in ("Máscara","Temas","Texto","Inicio")]),
             ft.TabBarView(expand=True,controls=[
                 body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                      dropdown("Color del punto","marker",MARKERS),
@@ -269,13 +269,20 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
                 body(dropdown("Tipografía","font",FONTS,reflow=True),
                      ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
                      ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
+                body(ft.Switch(label="Reabrir el último libro",value=state["reopen_last"],
+                              on_change=lambda e: set_pref("reopen_last",e.control.value)),
+                     ft.Text("Si lo desactivas, Pulso abre en Mis libros.")),
             ]),
         ]))
         page.show_dialog(ft.AlertDialog(
             modal=True,on_dismiss=dismissed,title=ft.Text("Ajustes de lectura"),
             content=ft.Container(width=430,height=max(96,min(360,state["height"]-205)),
                                  content=tabs),
-            actions=[ft.TextButton("Volver al inicio",on_click=restart), ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())), ft.TextButton("Seguir leyendo",on_click=close_menu)],
+            actions=([ft.TextButton("Listo",on_click=close_menu)] if state["catalog"] else [
+                ft.TextButton("Volver al inicio",on_click=restart),
+                ft.TextButton("Mis libros",on_click=lambda _: (close_menu(),show_catalog())),
+                ft.TextButton("Seguir leyendo",on_click=close_menu),
+            ]),
         ))
 
     picker = ft.FilePicker()
@@ -283,9 +290,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         on_pan_update=pan_update, on_pan_end=pan_end, on_tap_up=tap, on_double_tap=double_tap)
     safe = ft.SafeArea(expand=True, content=gesture)
 
-    def open_book(key=None):
+    def open_book(key=None, remember=True):
         nonlocal record, meter
-        if key:
+        if key and remember:
             library.mark_opened(key)
         record = library.books[key] if key else {"title":"Texto de prueba","text":SAMPLE}
         meter = Reading(record)
@@ -337,7 +344,10 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         state["catalog"] = True
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
             ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
-                ft.Text("Mis libros", size=24),
+                ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                    ft.Text("Mis libros", size=24),
+                    ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
+                ]),
                 ft.TextButton("Abrir texto de prueba",on_click=lambda _: open_book()),
                 history_panel(library.ordered_items(), open_book, stats_rows),
             ])),
@@ -353,7 +363,17 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         page.services.extend([picker,haptic])
     page.add(safe)
     if start_in_catalog:
-        show_catalog()
+        has_pending_book = bool(pdf_consumer and storage and any(
+            packet.is_dir() for packet in (Path(storage)/"android_pdf_inbox").glob("ready-*")
+        ))
+        last = next((key for key, item in library.ordered_items()
+                     if isinstance(item.get("opened_order"), int) and item["opened_order"] > 0), None)
+        if state["reopen_last"] and last and not has_pending_book:
+            # Startup is restoration only. In-flight Android imports still take priority
+            # through the consumer and become the true most recently opened book.
+            open_book(last,remember=False)
+        else:
+            show_catalog()
     if pdf_consumer is not None:
         page.run_task(pdf_consumer, handle_pdf, report_error)
 
