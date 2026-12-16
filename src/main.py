@@ -1,6 +1,7 @@
 from __future__ import annotations
 import asyncio
 import os
+from datetime import datetime
 from pathlib import Path
 from time import monotonic
 from books import Library, Reading, words
@@ -45,13 +46,58 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         return [ft.Text(f"{label}: {value}", size=13) for label,value in reading.stats()]
 
     final_note = ft.Column(tight=True, spacing=2, controls=[])
-    footer = ft.Container(visible=False, left=18, right=18, bottom=8, padding=12, bgcolor=BG,
+    footer = ft.Container(visible=False, left=18, right=18, bottom=state["margin"] + 4, padding=12, bgcolor=BG,
                           content=ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO, controls=[
                               ft.Text("Fin del texto", size=18),
                               final_note,
                               ft.TextButton("Volver a mis libros", on_click=lambda _: show_catalog()),
                           ]))
-    layer.controls.append(footer)
+    hud = cv.Canvas(expand=True, shapes=[])
+    layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
+    session_elapsed = 0.0
+    session_started = None
+    foreground = True
+    hud_style = ft.TextStyle(size=11, color="#A3ADB5", font_family="GuiaMono")
+
+    def sync_session():
+        nonlocal session_elapsed, session_started
+        running = foreground and not (state["catalog"] or state["menu"] or state["finished"])
+        now = monotonic()
+        if running and session_started is None:
+            session_started = now
+        elif not running and session_started is not None:
+            session_elapsed += now - session_started
+            session_started = None
+
+    def update_hud():
+        sync_session()
+        if state["catalog"]:
+            return
+        seconds = int(session_elapsed + (monotonic() - session_started if session_started is not None else 0))
+        y = state["height"] - state["margin"] / 2
+        values = (
+            (10, datetime.now().strftime("%H:%M"), ft.Alignment.CENTER_LEFT),
+            (state["width"] / 2, f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}", ft.Alignment.CENTER),
+            (state["width"] - 10, f"Pág. {state['index']+1}/{len(state['pages'])}", ft.Alignment.CENTER_RIGHT),
+        )
+        items = [cv.Text(x=x, y=y, value=value, style=hud_style, alignment=align, max_lines=1)
+                 for x, value, align in values]
+        if items != hud.shapes:
+            hud.shapes = items
+            if hud.parent is not None:
+                hud.update()
+
+    async def refresh_hud():
+        while True:
+            if foreground:
+                update_hud()
+            await asyncio.sleep(1)
+
+    def on_app_state(e):
+        nonlocal foreground
+        foreground = e.state == ft.AppLifecycleState.RESUME
+        update_hud()
+
 
     def persist():
         meter.persist()
@@ -77,6 +123,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     def update_footer():
         footer.visible = state["finished"] and state["height"] >= 300
         footer.top = TOP + state["row"]*len(state["pages"][state["index"]]) + 4
+        footer.bottom = state["margin"] + 4
         final_note.controls = stats_rows(meter)
         if footer.parent is not None:
             footer.update()
@@ -95,6 +142,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             layer.controls[0].update()
         paint_mask()
         update_footer()
+        update_hud()
 
     def paint_mask():
         y = state["finger"]
@@ -133,7 +181,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         if state["finished"]:
             index,line = len(pages)-1,max(0,len(pages[-1])-1)
         state.update(width=w,height=h,pages=pages,index=index,row=row,
-                     finger=last_line_finger_y(line+1,row),point=None,dragging=False)
+                     finger=last_line_finger_y(line+1,row),point=None,dragging=False,pan_line=None)
         if update:
             redraw()
 
@@ -156,6 +204,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             # Haptics may be disabled or unavailable; reading must still work.
             pass
 
+    async def line_tick():
+        try:
+            await haptic.selection_click()
+        except Exception:
+            pass
+
     async def end_of_book_ticks():
         await next_page_tick()
         await asyncio.sleep(0.15)
@@ -164,6 +218,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     def pan_start(e):
         state["reached_last"] = False
         state["margin_feedback"] = False
+        y = e.local_position.y
+        state["pan_line"] = None if in_control_margin(y,state["height"],state["margin"]) else line_index(y)
         follow(e)
 
     def pan_update(e):
@@ -172,8 +228,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             y = e.local_position.y
             track(y)
             at_margin = in_control_margin(y,state["height"],state["margin"])
-            if not at_margin and line_index(y) == len(state["pages"][state["index"]])-1:
-                state["reached_last"] = True
+            if at_margin:
+                state["pan_line"] = None
+            else:
+                line = line_index(y)
+                prior = state.get("pan_line")
+                if haptic is not None and prior is not None and line != prior:
+                    page.run_task(line_tick)
+                state["pan_line"] = line
+                if line == len(state["pages"][state["index"]])-1:
+                    state["reached_last"] = True
             follow(e)
             if (at_margin and state["index"] < len(state["pages"])-1
                     and not state["margin_feedback"] and haptic is not None):
@@ -181,12 +245,13 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
                 page.run_task(next_page_tick)
 
     def start_page():
-        state.update(finger=last_line_finger_y(1,state["row"]), point=None, dragging=False, finished=False)
+        state.update(finger=last_line_finger_y(1,state["row"]), point=None, dragging=False, finished=False, pan_line=None)
         redraw()
 
     def pan_end(_):
         was_dragging = state["dragging"]
         state["dragging"] = False
+        state["pan_line"] = None
         reached_last = state["reached_last"]
         state["reached_last"] = False
         state["margin_feedback"] = False
@@ -197,6 +262,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
                 state["finger"] = last_line_finger_y(line_count,state["row"])
                 state["finished"] = True
+                sync_session()
                 record["finished"] = True
                 if haptic is not None:
                     page.run_task(end_of_book_ticks)
@@ -222,6 +288,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def dismissed(_=None):
         state["menu"] = False
+        sync_session()
         paint_mask()
 
     def close_menu(_=None):
@@ -251,6 +318,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
         if state["menu"]:
             return
         state["menu"] = True
+        sync_session()
         paint_mask()
         def dropdown(label,key,options,reflow=False,redraw_text=False):
             return ft.Dropdown(label=label,value=state[key],
@@ -298,12 +366,13 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
     safe = ft.SafeArea(expand=True, content=gesture)
 
     def open_book(key=None, remember=True):
-        nonlocal record, meter
+        nonlocal record, meter, session_elapsed, session_started
         if key and remember:
             library.mark_opened(key)
         record = library.books[key] if key else {"title":"Texto de prueba","text":SAMPLE}
         meter = Reading(record)
         state.update(catalog=False, pages=[], index=0, finished=False)
+        session_elapsed, session_started = 0.0, None
         size(state["width"],state["height"],update=False)
         if isinstance(record.get("anchor"),int):
             state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))
@@ -349,6 +418,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
 
     def show_catalog():
         state["catalog"] = True
+        sync_session()
         safe.content = ft.Stack(expand=True, fit=ft.StackFit.EXPAND, controls=[
             ft.Container(padding=ft.Padding(20,20,20,80), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[
                 ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
@@ -381,6 +451,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             open_book(last,remember=False)
         else:
             show_catalog()
+    if isinstance(page, ft.Page):
+        page.on_app_lifecycle_state_change = on_app_state
+        page.run_task(refresh_hud)
     if pdf_consumer is not None:
         page.run_task(pdf_consumer, handle_pdf, report_error)
 

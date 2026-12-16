@@ -68,3 +68,23 @@ class HapticAdvanceTest(unittest.TestCase):
             self.assertTrue(gesture.content.controls[-1].visible)
             gesture.on_pan_end(None)
             self.assertEqual(tick.await_count,2)
+
+    def test_line_feedback_is_distinct_from_page_feedback(self):
+        with (patch.object(ft.SafeArea, "update"),
+              patch.object(ft.HapticFeedback, "selection_click") as line_tick,
+              patch.object(ft.HapticFeedback, "light_impact") as page_tick):
+            page = self.build()
+            page.root.content.controls[0].content.controls[1].on_click(None)
+            gesture = page.root.content
+            gesture.on_pan_start(at(180,95))
+            gesture.on_pan_update(at(180,100))
+            line_tick.assert_not_awaited()
+            gesture.on_pan_update(at(180,125))
+            line_tick.assert_awaited_once()
+            gesture.on_pan_update(at(180,130))
+            line_tick.assert_awaited_once()
+            page_tick.assert_not_awaited()
+            gesture.on_pan_update(at(180,625))
+            gesture.on_pan_end(None)
+            line_tick.assert_awaited_once()
+            page_tick.assert_awaited_once()

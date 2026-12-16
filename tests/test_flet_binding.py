@@ -126,6 +126,23 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual(self.text.shapes[0].style.size,24)
         self.assertEqual(self.mask.shapes[1].y-self.mask.shapes[0].height,39)
 
+    def test_footer_stays_inside_the_adjustable_control_strip(self):
+        pointer = self.gesture.content.controls[-2]
+        self.assertIsInstance(pointer, ft.TransparentPointer)
+        info = pointer.content
+        clock, session, page_number = info.shapes
+        self.assertEqual([clock.x, session.x, page_number.x], [10, 180, 350])
+        self.assertRegex(clock.value, r"^\d{2}:\d{2}$")
+        self.assertRegex(session.value, r"^\d{2}:\d{2}:\d{2}$")
+        self.assertRegex(page_number.value, r"^Pág. 1/\d+$")
+        self.gesture.on_tap_up(at(300,100))
+        self.assertRegex(info.shapes[2].value, r"^Pág. 2/\d+$")
+        self.gesture.on_double_tap(None)
+        slider = next(c for c in self.page.dialog.content.content.content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
+        slider.value = 72
+        slider.on_change_end(SimpleNamespace(control=slider))
+        self.assertEqual([item.y for item in info.shapes], [604, 604, 604])
+
     def test_resize_and_last_line(self):
         self.text.on_resize(SimpleNamespace(width=710,height=350))
         self.gesture.on_pan_update(at(40,last_line_finger_y(len(self.text.shapes))))
