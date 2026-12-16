@@ -7,6 +7,7 @@ import flet as ft
 from main import main
 from test_books import sample_pdf
 from test_flet_binding import at
+from reader import last_line_finger_y
 
 
 class HapticAdvanceTest(unittest.TestCase):
@@ -50,3 +51,20 @@ class HapticAdvanceTest(unittest.TestCase):
             gesture.on_pan_start(at(180,95))
             gesture.on_pan_update(at(180,630))
             tick.assert_not_awaited()
+
+    def test_last_line_on_release_emits_two_taps_once(self):
+        pdf = sample_pdf([["Último renglón."]])
+        selected = [SimpleNamespace(name="Fin.pdf",size=len(pdf),bytes=pdf)]
+        with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files",return_value=selected), patch.object(ft.HapticFeedback,"light_impact") as tick:
+            page = self.build()
+            asyncio.run(page.root.content.controls[-1].content.on_click(None))
+            gesture = page.root.content
+            y = last_line_finger_y(1)
+            gesture.on_pan_start(at(180,95))
+            gesture.on_pan_update(at(180,y))
+            tick.assert_not_awaited()
+            gesture.on_pan_end(None)
+            self.assertEqual(tick.await_count,2)
+            self.assertTrue(gesture.content.controls[-1].visible)
+            gesture.on_pan_end(None)
+            self.assertEqual(tick.await_count,2)

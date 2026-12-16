@@ -2,7 +2,7 @@
 
 Lector experimental para Android en Python y Flet. Procesa PDF y EPUB en el teléfono sin servidor. Una franja descubre el renglón de lectura mientras el resto del texto queda detrás de una máscara negra.
 
-## Prueba v0.3.2
+## Prueba v0.3.3
 
 1. Instala encima de la APK anterior, sin desinstalar, para conservar datos. Abre **Mis libros → +** y selecciona un PDF de texto o un EPUB refluible sin DRM. También puedes usar **Abrir con → Pulso de Lectura** en el explorador.
 2. Cierra y vuelve a abrir la app: aparece Latido al cargar y, por defecto, Pulso retoma el último libro en el renglón guardado. Un archivo abierto desde el explorador tiene prioridad. Vuelve a **Mis libros** desde el menú de lectura. En **Historial de lectura**, lo último que abriste queda arriba. Un toque muestra estadísticas; dos toques abren el título. La versión anterior no guardaba fechas de apertura: los libros antiguos quedan en orden inverso de importación hasta que se reabran.
@@ -14,13 +14,13 @@ Lector experimental para Android en Python y Flet. Procesa PDF y EPUB en el tel�
    - **Volver al inicio**, **Mis libros** y **Seguir leyendo** están fuera de las pestañas.
 4. Cambia franja y opacidad, vuelve a leer, cierra la app y ábrela otra vez. Los valores se guardan localmente. La app intenta conservar el punto de lectura cuando cambia el ancho o la tipografía.
 5. En una pantalla intermedia, al arrastrar dentro de la franja inferior se emite un toque háptico corto, una vez por gesto, si el dispositivo y sus ajustes lo permiten. La página cambia solo al soltar en la franja.
-6. Recorre el último renglón y suelta. **Fin del texto** muestra las páginas originales del PDF o las secciones del EPUB, las palabras, el ritmo estimado y el tiempo activo.
+6. Recorre el último renglón y suelta. Dos toques hápticos, distintos del toque único de cambio de página, acompañan **Fin del texto**. El panel muestra las páginas originales del PDF o las secciones del EPUB, las palabras, el ritmo estimado y el tiempo activo.
 
 Los documentos abiertos desde el explorador se copian a una bandeja privada temporal, se procesan y se eliminan de esa bandeja. Se conserva el texto extraído, no una copia permanente del original. Si un PDF anterior no muestra cuántas páginas tiene, reimporta el mismo archivo para completar el dato sin perder el avance.
 
 ### Alcance
 
-Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; Los temas, las pestañas y el panel de libros se verificaron en Android; también la vibración de v0.3.1. La reapertura y la pantalla de arranque de v0.3.2 aún deben probarse en el teléfono.
+Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; En Android se verificaron EPUB, preferencias, reapertura, pantalla de arranque y el toque de cambio de página. El doble toque háptico de fin de lectura queda por probar en el teléfono.
 
 ## Compilar y ejecutar pruebas
 

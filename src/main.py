@@ -156,6 +156,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
             # Haptics may be disabled or unavailable; reading must still work.
             pass
 
+    async def end_of_book_ticks():
+        await next_page_tick()
+        await asyncio.sleep(0.15)
+        await next_page_tick()
+
     def pan_start(e):
         state["reached_last"] = False
         state["margin_feedback"] = False
@@ -193,6 +198,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None):
                 state["finger"] = last_line_finger_y(line_count,state["row"])
                 state["finished"] = True
                 record["finished"] = True
+                if haptic is not None:
+                    page.run_task(end_of_book_ticks)
                 paint_mask()
                 update_footer()
                 if state["height"] < 300:

@@ -65,7 +65,7 @@ class TestBooks(unittest.TestCase):
         self.assertIn("260 ppm",r.summary())
     def test_catalog_picker_reader_summary_and_return(self):
         data = sample_pdf([["Este es el texto final."]])
-        page = SimpleNamespace(width=360,height=640,services=[],add=lambda root: setattr(page,"root",root))
+        page = SimpleNamespace(width=360,height=640,services=[],add=lambda root: setattr(page,"root",root),run_task=lambda fn: None)
         with patch.object(ft.SafeArea,"update"), patch.object(ft.FilePicker,"pick_files", return_value=[SimpleNamespace(bytes=data, size=len(data), name="Uno.pdf")]):
             main(page)
             button = page.root.content.controls[-1].content
