@@ -47,7 +47,7 @@ class ReaderNavigationTest(unittest.TestCase):
         reader.on_pan_start(at(175,105))
         reader.on_pan_update(at(175,625))
         reader.on_pan_end(None)
-        self.assertRegex(layers[-2].content.shapes[2].value,r"^Pág. 2/")
+        self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 2/")
 
     def test_system_cancel_restores_anchor_before_drag(self):
         _, reader, layers = self.app()
@@ -73,12 +73,27 @@ class ReaderNavigationTest(unittest.TestCase):
         reader.on_pan_end(None)
         finish = layers[-1]
         self.assertTrue(finish.visible)
-        slider = finish.content.controls[2].controls[0].controls[1]
+        slider = finish.content.controls[1].controls[1].controls[0].controls[1]
         slider.value = 1
         slider.on_change_end(SimpleNamespace(control=slider))
         self.assertFalse(finish.visible)
-        self.assertRegex(layers[-2].content.shapes[2].value,r"^Pág. 1/")
+        self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 1/")
         self.assertTrue(json.loads(self.books.read_text())["demo"]["finished"])
+
+    def test_virtual_screens_do_not_replace_original_pdf_page_count(self):
+        from test_books import sample_pdf
+        from books import Library
+        self.books.unlink()
+        lib = Library(self.root)
+        key = lib.add("Una página.pdf", sample_pdf([["Párrafo de prueba." for _ in range(100)]]))
+        lib.mark_opened(key)
+        page, reader, layers = self.app()
+        reader.on_double_tap(None)
+        position = page.dialog.content.content.controls[0].controls
+        self.assertGreater(position[1].max,1)
+        self.assertRegex(position[0].value,r"Posición  ·  Pantalla 1/[2-9]\d*")
+        self.assertEqual(position[2].value, "Páginas del PDF: 1")
+        self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 1/")
 
     def test_one_page_book_can_replay_after_finishing(self):
         self.books.write_text(json.dumps({"demo":{"title":"Demo","text":"Un renglón.","opened_order":1}}))
@@ -88,7 +103,7 @@ class ReaderNavigationTest(unittest.TestCase):
         reader.on_pan_end(None)
         finish = layers[-1]
         self.assertTrue(finish.visible)
-        reread = finish.content.controls[2].controls[0]
+        reread = finish.content.controls[1].controls[1].controls[0]
         self.assertEqual(reread.content,"Releer")
         reread.on_click(None)
         self.assertFalse(finish.visible)
@@ -102,7 +117,7 @@ class ReaderNavigationTest(unittest.TestCase):
             self.assertIsNone(reader.on_double_tap)
             await reader.on_tap_up(at(300,45))
             await settle()
-            self.assertRegex(layers[-2].content.shapes[2].value,r"^Pág. 2/")
+            self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 2/")
             for _ in range(2):
                 await reader.on_tap_up(at(175,45))
             await settle()
@@ -112,7 +127,7 @@ class ReaderNavigationTest(unittest.TestCase):
                 await reader.on_tap_up(at(175,45))
             self.assertIsNone(page.dialog)
             await settle()
-            self.assertRegex(layers[-2].content.shapes[2].value,r"^Pág. 2/")
+            self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 2/")
         asyncio.run(exercise())
         record = json.loads(self.books.read_text())["demo"]
         self.assertEqual(record["bookmarks"],[record["anchor"]])
@@ -122,7 +137,7 @@ class ReaderNavigationTest(unittest.TestCase):
         gesture.on_double_tap(None)
         tab = settings_tabs(reopened.dialog).content.controls[1].controls[1]
         marker = tab.content.controls[1]
-        self.assertTrue(marker.content.startswith("Pág. "))
+        self.assertTrue(marker.content.startswith("Pantalla "))
         marker.on_click(None)
         self.assertIsNone(reopened.dialog)
         self.assertEqual(json.loads(self.books.read_text())["demo"]["bookmarks"],record["bookmarks"])

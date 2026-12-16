@@ -14,23 +14,31 @@ def stats_rows(reading):
 
 def end_panel(margin, background, leave):
     final_note = ft.Column(tight=True, spacing=2, controls=[])
-    end_position = ft.Column(tight=True,spacing=0,controls=[])
-    footer = ft.Container(visible=False, left=18, right=18, bottom=margin + 4, padding=12, bgcolor=background,
-                          content=ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO, controls=[
-                              ft.Text("Fin del texto", size=18),
-                              final_note,
-                              end_position,
-                              ft.TextButton("Volver a mis libros", on_click=leave),
-                          ]))
+    end_position = ft.Column(tight=True, spacing=0, controls=[])
+    footer = ft.Container(
+        visible=False, left=18, right=18, padding=12, bgcolor=background,
+        border=ft.Border.all(1, "#394650"), border_radius=14,
+        content=ft.Column(spacing=4, controls=[
+            ft.Text("Fin del texto", size=18),
+            ft.Column(expand=True, spacing=4, scroll=ft.ScrollMode.AUTO,
+                      controls=[final_note, end_position]),
+            ft.TextButton("Volver a mis libros", on_click=leave),
+        ]),
+    )
     return footer, final_note, end_position
 
 
 def update_end_panel(footer, final_note, end_position, state, meter, end_navigation):
-    footer.visible = state["finished"] and state["height"] >= 300
-    footer.top = TOP + state["row"]*len(state["pages"][state["index"]]) + 4
-    footer.bottom = state["margin"] + 4
-    final_note.controls = stats_rows(meter)
-    end_position.controls = end_navigation() if state["finished"] else []
+    footer.visible = state["finished"]
+    if footer.visible:
+        height = state["height"]
+        # Place the card over the page, not in the leftover space below its text.
+        usable = max(1, height - min(state["margin"], height * 0.15))
+        footer.height = min(300, max(1, usable - 16))
+        footer.top = (usable - footer.height) / 2
+        footer.left = footer.right = max(8, (state["width"] - 440) / 2)
+        final_note.controls = stats_rows(meter)
+        end_position.controls = end_navigation()
     if footer.parent is not None:
         footer.update()
 
@@ -74,15 +82,44 @@ def draw_mask(shade, state):
         shade.update()
 
 
-def draw_hud(hud, state, seconds, local_time):
+TOMATO_ROWS = (
+    (5, 4), (3, 8), (2, 10), (1, 12), (0, 14), (0, 14), (0, 14),
+    (1, 12), (1, 12), (2, 10), (3, 8), (5, 4),
+)
+
+
+def tomato_shapes(x, y, fill, resting):
+    left, top = x - 7, y - 5
+    live = "#8AC47B" if resting else "#F07870"
+    base = ft.Paint(color="#6A4D4C")
+    middle = ft.Paint(color="#281B1C")
+    active = ft.Paint(color=live)
+    leaf = ft.Paint(color="#8AC47B")
+    result = [cv.Rect(x=x-1,y=top-3,width=2,height=3,paint=leaf),
+              cv.Rect(x=x-4,y=top-2,width=8,height=1,paint=leaf)]
+    line = len(TOMATO_ROWS) * (1 - max(0, min(1, fill)))
+    for i, (start, width) in enumerate(TOMATO_ROWS):
+        result.append(cv.Rect(x=left+start,y=top+i,width=width,height=1,paint=base))
+        if width > 2:
+            result.append(cv.Rect(x=left+start+1,y=top+i,width=width-2,height=1,paint=middle))
+        filled = max(0, min(1, i+1-line))
+        if filled > 0:
+            result.append(cv.Rect(x=left+start+1,y=top+i+1-filled,
+                                  width=width-2,height=filled,paint=active))
+    return result
+
+
+def draw_hud(hud, state, seconds, local_time, timer=None):
     y = state["height"] - state["margin"] / 2
     values = (
         (10, local_time, ft.Alignment.CENTER_LEFT),
-        (state["width"] / 2, f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}", ft.Alignment.CENTER),
-        (state["width"] - 10, f"Pág. {state['index']+1}/{len(state['pages'])}", ft.Alignment.CENTER_RIGHT),
+        (state["width"] / 2 - (10 if timer else 0), f"{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}", ft.Alignment.CENTER),
+        (state["width"] - 10, f"Pant. {state['index']+1}/{len(state['pages'])}", ft.Alignment.CENTER_RIGHT),
     )
     items = [cv.Text(x=x, y=y, value=value, style=HUD_STYLE, alignment=align, max_lines=1)
              for x, value, align in values]
+    if timer:
+        items.extend(tomato_shapes(state["width"]/2 + 34, y, *timer))
     if items != hud.shapes:
         hud.shapes = items
         if hud.parent is not None:
@@ -103,10 +140,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
     def body(*controls):
         return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
-    tabs = ft.Tabs(length=5,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+    tabs = ft.Tabs(length=6,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
         ft.TabBar(scrollable=True,label_padding=8,label_text_style=ft.TextStyle(size=12),
             unselected_label_text_style=ft.TextStyle(size=12),
-            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio")]),
+            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro")]),
         ft.TabBarView(expand=True,controls=[
             body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                  dropdown("Color del punto","marker",MARKERS),
@@ -121,6 +158,11 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
             body(ft.Switch(label="Reabrir el último libro",value=state["reopen_last"],
                           on_change=lambda e: set_pref("reopen_last",e.control.value)),
                  ft.Text("Si lo desactivas, Pulso abre en Mis libros.")),
+            body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
+                          on_change=lambda e: set_pref("pomodoro",e.control.value)),
+                 ft.Text("El tomate se vacía con el tiempo: rojo para leer, verde para descansar. Se pausa fuera del lector."),
+                 ft.Text("Minutos de lectura"),slider("focus_minutes",1,60,59,"min"),
+                 ft.Text("Minutos de descanso"),slider("break_minutes",1,30,29,"min")),
         ]),
     ]))
     panel = ft.Container(expand=True,bgcolor="#212931",border_radius=12,padding=6,content=tabs)

@@ -16,7 +16,8 @@ FONTS = {
 }
 MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF57"}
 DEFAULTS = dict(snap=True,marker="Rojo",margin=32,opacity=90,theme="Oscuro",
-                font="Monoespaciada",font_size=17,padding=20,reopen_last=True)
+                font="Monoespaciada",font_size=17,padding=20,reopen_last=True,
+                pomodoro=False,focus_minutes=25,break_minutes=5)
 
 def validate(raw):
     result = dict(DEFAULTS)
@@ -24,7 +25,8 @@ def validate(raw):
         return result
     for key, allowed in {"snap":(True,False), "reopen_last":(True,False), "marker":MARKERS, "theme":THEMES, "font":FONTS,
                          "opacity":(90,95,100),"margin":range(24,73),
-                         "font_size":range(12,33),"padding":range(8,37)}.items():
+                         "font_size":range(12,33),"padding":range(8,37),"pomodoro":(True,False),
+                         "focus_minutes":range(1,61),"break_minutes":range(1,31)}.items():
         value = raw.get(key)
         if type(value) is type(result[key]) and value in allowed:
             result[key] = value

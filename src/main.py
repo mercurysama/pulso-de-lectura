@@ -7,6 +7,7 @@ from time import monotonic
 from books import Library, Reading, words
 from catalog_view import catalog_panel
 from reader_prefs import Preferences, FONTS
+from pomodoro import Pomodoro
 from document_intake import DocumentIntake, has_pending_document
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
@@ -14,7 +15,7 @@ from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
 import flet as ft
 import flet.canvas as cv
 from reader import (ROW, TOP, FINGER, MARGIN,
-                    SAMPLE, paginate, next_page, aperture, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor)
+                    SAMPLE, paginate, next_page, aperture, focus_clearance, in_back_gesture_edge, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor)
 
 BG = "#101820"
 INK = "#EDF4F6"
@@ -52,6 +53,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     hud = cv.Canvas(expand=True, shapes=[])
     layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
     session = SessionClock()
+    pomodoro = Pomodoro()
     foreground = True
 
     def sync_session():
@@ -61,7 +63,10 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def update_hud():
         sync_session()
         if not state["catalog"]:
-            draw_hud(hud, state, session.seconds(monotonic()), datetime.now().strftime("%H:%M"))
+            seconds = session.seconds(monotonic())
+            timer = (pomodoro.progress(seconds,state["focus_minutes"],state["break_minutes"])
+                     if state["pomodoro"] else None)
+            draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer)
 
     async def refresh_hud():
         while True:
@@ -83,7 +88,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def line_index(y):
         count = len(state["pages"][state["index"]])
-        return max(0, min(count-1, int((aperture(y,count,True,state["row"])[0]-TOP)//state["row"])))
+        clearance = focus_clearance(state["row"]) if state["snap"] else FINGER
+        top, _ = aperture(y,count,True,state["row"],clearance=clearance)
+        return max(0, min(count-1, int((top-TOP)//state["row"])))
 
     def current_anchor():
         return line_anchor(state["pages"],state["index"],line_index(state["finger"]))
@@ -108,23 +115,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def paint_mask():
         draw_mask(shade, state)
 
-    def margin_reserve():
-        return state["margin"] + 210
-
     def size(w, h, update=True):
         anchor = current_anchor() if state["pages"] else 0
         row = max(24, state["font_size"] + 15)
         pages = paginate(record["text"],w,h,state["margin"],font_size=state["font_size"],
                          padding=state["padding"],row_height=row,cell_factor=FONTS[state["font"]][1])
-        if h >= 300:
-            capacity = max(1,int((h-TOP-max(276,margin_reserve()))//row))
-            if len(pages[-1]) > capacity:
-                pages[-1:] = [pages[-1][:-capacity],pages[-1][-capacity:]]
         index, line = resolve_anchor(pages,anchor)
         if state["finished"]:
             index,line = len(pages)-1,max(0,len(pages[-1])-1)
         state.update(width=w,height=h,pages=pages,index=index,row=row,
-                     finger=last_line_finger_y(line+1,row),point=None,dragging=False,pan_line=None)
+                     finger=last_line_finger_y(line+1,row,state["snap"]),point=None,dragging=False,pan_line=None)
         if update:
             redraw()
 
@@ -158,10 +158,13 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         await asyncio.sleep(0.15)
         await next_page_tick()
 
+    def outside_reader(pos):
+        return in_back_gesture_edge(pos.x,state["width"]) or in_control_margin(pos.y,state["height"],state["margin"])
+
     def pan_down(e):
         # The control strip advances only when a drag has come from the text.
         # An Android swipe starting there belongs to the system, not the reader.
-        state["edge_pan"] = in_control_margin(e.local_position.y,state["height"],state["margin"])
+        state["edge_pan"] = outside_reader(e.local_position)
         state["pan_previous"] = (state["finger"],state["point"])
 
     def pan_cancel(_):
@@ -175,7 +178,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def pan_start(e):
         if state.get("edge_pan") or ("pan_previous" not in state and
-                in_control_margin(e.local_position.y,state["height"],state["margin"])):
+                outside_reader(e.local_position)):
             state["edge_pan"] = True
             return
         state["reached_last"] = False
@@ -207,7 +210,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 page.run_task(next_page_tick)
 
     def start_page():
-        state.update(finger=last_line_finger_y(1,state["row"]), point=None, dragging=False, finished=False, pan_line=None)
+        state.update(finger=last_line_finger_y(1,state["row"],state["snap"]), point=None, dragging=False, finished=False, pan_line=None)
         redraw()
 
     def pan_end(_):
@@ -225,7 +228,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             meter.observe(None,0,monotonic())
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
-                state["finger"] = last_line_finger_y(line_count,state["row"])
+                state["finger"] = last_line_finger_y(line_count,state["row"],state["snap"])
                 state["finished"] = True
                 sync_session()
                 record["finished"] = True
@@ -233,14 +236,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     page.run_task(end_of_book_ticks)
                 paint_mask()
                 update_footer()
-                if state["height"] < 300:
-                    def leave(_):
-                        page.pop_dialog()
-                        show_catalog()
-                    page.show_dialog(ft.AlertDialog(title=ft.Text("Fin del texto"),
-                        content=ft.Column(tight=True,scroll=ft.ScrollMode.AUTO,
-                            controls=stats_rows(meter)+end_navigation(close_dialog=True)),
-                        actions=[ft.TextButton("Volver a mis libros",on_click=leave)]))
             elif at_margin and state["index"]+1 < len(state["pages"]):
                 state["index"] += 1
                 start_page()
@@ -273,7 +268,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     async def collect_tap(e):
         pos = e.local_position
-        if state["menu"] or state["catalog"] or in_control_margin(pos.y,state["height"],state["margin"]):
+        if state["menu"] or state["catalog"] or outside_reader(pos):
             invalidate_taps()
             return
         now = monotonic()
@@ -289,7 +284,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             page.run_task(settle_taps,token)
 
     def tap(e):
-        if not state["menu"] and not state["finished"]:
+        if not state["menu"] and not state["finished"] and not outside_reader(e.local_position):
             meter.current = None
             state["index"] = next_page(state["index"],len(state["pages"]),e.local_position.x,state["width"])
             start_page()
@@ -301,15 +296,15 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         index = max(0,min(len(state["pages"])-1,index))
         state.update(index=index,finished=False,point=None,dragging=False,
                      reached_last=False,pan_line=None,edge_pan=False)
-        state["finger"] = last_line_finger_y(row+1,state["row"])
+        state["finger"] = last_line_finger_y(row+1,state["row"],state["snap"])
         redraw()
         persist()
 
     def page_slider(close_dialog=False):
         total = len(state["pages"])
-        label = ft.Text(f'Posición  ·  Pág. {state["index"]+1}/{total}',size=12)
+        label = ft.Text(f'Posición  ·  Pantalla {state["index"]+1}/{total}',size=12)
         def preview(e):
-            label.value = f'Posición  ·  Pág. {round(e.control.value)}/{total}'
+            label.value = f'Posición  ·  Pantalla {round(e.control.value)}/{total}'
             if label.parent is not None:
                 label.update()
         def choose(e):
@@ -318,9 +313,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             elif close_dialog:
                 page.pop_dialog()
             jump(round(e.control.value)-1)
+        extent = meter.document_extent() if record.get("format") or "pdf_pages" in record else None
+        source_note = [ft.Text(f"{extent[0]}: {extent[1]}", size=12)] if extent else []
         return ft.Column(tight=True,spacing=0,controls=[label,
             ft.Slider(min=1,max=max(2,total),value=state["index"]+1,disabled=total<2,
-                      label="Pág. {value}",on_change=preview,on_change_end=choose)])
+                      label="Pantalla {value}",on_change=preview,on_change_end=choose),*source_note])
 
     def end_navigation(close_dialog=False):
         if len(state["pages"]) > 1:
@@ -363,7 +360,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         for anchor in marks:
             idx,row = resolve_anchor(state["pages"],anchor)
             excerpt = state["pages"][idx][row].strip() if state["pages"][idx] else ""
-            controls.append(ft.TextButton(f"Pág. {idx+1} · {excerpt}",on_click=lambda _,a=anchor: jump_to_anchor(a)))
+            controls.append(ft.TextButton(f"Pantalla {idx+1} · {excerpt}",on_click=lambda _,a=anchor: jump_to_anchor(a)))
         return controls
 
     def dismissed(_=None):
@@ -376,9 +373,15 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         page.pop_dialog()
 
     def set_pref(key, value, reflow=False, redraw_text=False):
+        old_line = line_index(state["finger"]) if key == "snap" and not state["catalog"] else None
+        if key in {"pomodoro","focus_minutes","break_minutes"} and state[key] != value:
+            pomodoro.reset(session.seconds(monotonic()))
         state[key] = value
         prefs.save(state)
         state.update(prefs.values)
+        if old_line is not None:
+            state["finger"] = last_line_finger_y(old_line+1,state["row"],state["snap"])
+            state["point"] = None
         if reflow:
             meter.current = None
             size(state["width"],state["height"])
@@ -434,10 +437,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         meter = Reading(record)
         state.update(catalog=False, pages=[], index=0, finished=False)
         session.reset()
+        pomodoro.reset()
         size(state["width"],state["height"],update=False)
         if isinstance(record.get("anchor"),int):
             state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))
-            state["finger"] = last_line_finger_y(line+1,state["row"])
+            state["finger"] = last_line_finger_y(line+1,state["row"],state["snap"])
         else:
             state["index"] = min(len(state["pages"])-1,record.get("page",0))
         safe.content = gesture

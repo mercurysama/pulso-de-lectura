@@ -41,15 +41,46 @@ class FletBindingTest(unittest.TestCase):
         self.assertIsNotNone(self.page.dialog)
         self.assertEqual(self.current_text(),before)
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
-        self.gesture.on_tap_up(at(330,80))
+        self.gesture.on_tap_up(at(320,80))
         self.assertNotEqual(self.current_text(),before)
         self.gesture.on_tap_up(at(40,80))
         self.assertEqual(self.current_text(),before)
+    def test_side_edge_swipes_leave_line_and_screen_unchanged(self):
+        self.gesture.on_pan_down(at(180,155))
+        self.gesture.on_pan_start(at(180,155))
+        self.gesture.on_pan_update(at(180,155))
+        self.gesture.on_pan_end(None)
+        initial = (self.current_text(), self.mask.shapes[0].height, self.mask.shapes[-1].y)
+        for x in (4, 356):
+            for stop in (self.gesture.on_pan_cancel, self.gesture.on_pan_end):
+                self.gesture.on_pan_down(at(x,155))
+                self.gesture.on_pan_start(at(180,230))
+                self.gesture.on_pan_update(at(180,630))
+                stop(None)
+                self.assertEqual((self.current_text(), self.mask.shapes[0].height,
+                                  self.mask.shapes[-1].y), initial)
+            self.gesture.on_tap_up(at(x,155))
+            self.assertEqual(self.current_text(), initial[0])
+
+    def test_small_font_waits_until_entire_next_line_clears_finger(self):
+        self.gesture.on_double_tap(None)
+        view = settings_tabs(self.page.dialog).content.controls[1]
+        size = next(c for c in view.controls[3].content.controls if isinstance(c,ft.Slider))
+        size.value = 12
+        size.on_change_end(SimpleNamespace(control=size))
+        next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
+        y = last_line_finger_y(2,27)
+        self.gesture.on_pan_start(at(180,y-1))
+        self.assertEqual(self.mask.shapes[0].height, TOP)
+        self.gesture.on_pan_update(at(180,y))
+        self.assertEqual(self.mask.shapes[0].height, TOP+27)
+        self.assertLess(self.mask.shapes[1].y, y)
+
     def test_dismissal_does_not_block_next_tap(self):
         before = self.current_text()
         self.gesture.on_double_tap(None)
         self.page.dialog.on_dismiss(None)
-        self.gesture.on_tap_up(at(330,80))
+        self.gesture.on_tap_up(at(320,80))
         self.assertNotEqual(self.current_text(),before)
     def test_guide_and_auto_advance_only_at_end(self):
         before = self.current_text()
@@ -115,7 +146,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         tabs = settings_tabs(self.page.dialog)
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro"])
         view = tabs.content.controls[1]
         theme = view.controls[2].content.controls[0]
         theme.value = "Noche cálida"
@@ -137,9 +168,9 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual([clock.x, session.x, page_number.x], [10, 180, 350])
         self.assertRegex(clock.value, r"^\d{2}:\d{2}$")
         self.assertRegex(session.value, r"^\d{2}:\d{2}:\d{2}$")
-        self.assertRegex(page_number.value, r"^Pág. 1/\d+$")
+        self.assertRegex(page_number.value, r"^Pant\. 1/\d+$")
         self.gesture.on_tap_up(at(300,100))
-        self.assertRegex(info.shapes[2].value, r"^Pág. 2/\d+$")
+        self.assertRegex(info.shapes[2].value, r"^Pant\. 2/\d+$")
         self.gesture.on_double_tap(None)
         slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
         slider.value = 72

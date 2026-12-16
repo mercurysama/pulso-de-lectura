@@ -34,18 +34,28 @@ def next_page(index, count, local_x, width):
     return min(count - 1, max(0, index + (1 if local_x >= width / 2 else -1)))
 
 
-def aperture(finger_y, line_count, snap, row_height=ROW):
+def focus_clearance(row_height):
+    return max(8, min(FINGER, row_height - 12))
+
+
+def aperture(finger_y, line_count, snap, row_height=ROW, *, clearance=None):
     if not line_count:
         return TOP, TOP
     maximum = TOP + (line_count - 1) * row_height
-    start = min(maximum, max(TOP, finger_y - FINGER - row_height))
+    if clearance is None:
+        clearance = focus_clearance(row_height) if snap else FINGER
+    start = min(maximum, max(TOP, finger_y - clearance - row_height))
     if snap:
         start = TOP + int((start - TOP) // row_height) * row_height
     return start, start + row_height
 
 
-def last_line_finger_y(line_count, row_height=ROW):
-    return TOP + line_count * row_height + FINGER
+def last_line_finger_y(line_count, row_height=ROW, snap=True):
+    return TOP + line_count * row_height + (focus_clearance(row_height) if snap else FINGER)
+
+def in_back_gesture_edge(x, width, edge=32):
+    return width > 2 * edge and (x < edge or x >= width - edge)
+
 
 def in_control_margin(finger_y, height, margin=MARGIN):
     return finger_y is not None and finger_y >= height - margin

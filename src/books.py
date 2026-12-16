@@ -110,19 +110,21 @@ class Reading:
     def persist(self):
         self.record.update(seen=sorted(self.seen), words=self.words, seconds=self.seconds)
 
-    def stats(self):
+    def document_extent(self):
+        if self.record.get("format") == "epub":
+            return ("Secciones del EPUB", str(self.record.get("epub_chapters", "No disponible")))
         pages = self.record.get("pdf_pages")
+        return ("Páginas del PDF", str(pages) if pages is not None else "No disponible")
+
+    def stats(self):
         total_words = self.record.get("document_words")
         if total_words is None:
             total_words = words(self.record.get("text",""))
         seconds = round(self.seconds)
         rate = str(round(self.words * 60 / self.seconds)) if self.seconds and self.words else "Sin datos"
         duration = f"{seconds//3600} h {(seconds//60)%60:02d} min {seconds%60:02d} s" if seconds >= 3600 else f"{seconds//60} min {seconds%60:02d} s"
-        extent = (("Secciones del EPUB", str(self.record.get("epub_chapters", "No disponible")))
-                  if self.record.get("format") == "epub" else
-                  ("Páginas del PDF", str(pages) if pages is not None else "No disponible"))
         return [
-            extent,
+            self.document_extent(),
             ("Palabras del documento", str(total_words)),
             ("Palabras/minuto (est.)", rate),
             ("Tiempo activo", duration),
