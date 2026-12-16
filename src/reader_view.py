@@ -4,7 +4,7 @@ import flet.canvas as cv
 
 from reader import TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
 from pulso_version import VERSION
-from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, THEMES
+from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
 
 POINT_RADIUS = 9
 FOCUS_SLIDER_COLOR = "#F07870"
@@ -51,9 +51,14 @@ def draw_sheet(layer, sheet, state):
     style = ft.TextStyle(size=state["font_size"], color=ink, font_family=FONTS[state["font"]][0])
     layer.controls[0].bgcolor = background
     row = state["row"]
+    x, alignment = {
+        "Izquierda": (state["padding"], ft.Alignment.CENTER_LEFT),
+        "Centrado": (state["width"]/2, ft.Alignment.CENTER),
+        "Derecha": (state["width"]-state["padding"], ft.Alignment.CENTER_RIGHT),
+    }[state["text_align"]]
     sheet.shapes = [
-        cv.Text(x=state["padding"], y=TOP + row*i + row/2, value=line, style=style,
-                alignment=ft.Alignment.CENTER_LEFT, max_lines=1)
+        cv.Text(x=x, y=TOP + row*i + row/2, value=line, style=style,
+                alignment=alignment, max_lines=1)
         for i, line in enumerate(state["pages"][state["index"]])
     ]
     if sheet.parent is not None:
@@ -214,6 +219,7 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
             body(dropdown("Tema de lectura","theme",THEMES,redraw_text=True),
                  ft.Text("El tema solo cambia el área del texto.")),
             body(dropdown("Tipografía","font",FONTS,reflow=True),
+                 dropdown("Alineación","text_align",TEXT_ALIGNMENTS,redraw_text=True),
                  ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
                  ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
             body(wrapping_switch("Reabrir el último libro","reopen_last"),

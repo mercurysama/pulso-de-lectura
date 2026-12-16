@@ -13,9 +13,10 @@ class PreferencesTest(unittest.TestCase):
             prefs = Preferences(directory)
             self.assertEqual(prefs.values, DEFAULTS)
             prefs.save({"snap":False,"theme":"Noche cálida","font_size":25,"padding":28,
-                        "font":"Serif","opacity":100,"margin":48,"marker":"Cian"})
+                        "font":"Serif","text_align":"Derecha","opacity":100,"margin":48,"marker":"Cian"})
             self.assertEqual(Preferences(directory).values,prefs.values)
             self.assertEqual(prefs.values["margin"],48)
+            self.assertEqual(Preferences(directory).values["text_align"],"Derecha")
         self.assertEqual(validate({"opacity":85,"theme":["Cian"],"padding":True,"margin":444}),DEFAULTS)
 
     def test_reflow_preserves_text_address(self):

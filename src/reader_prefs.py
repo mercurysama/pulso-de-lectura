@@ -15,9 +15,10 @@ FONTS = {
     "Serif": ("GuiaSerif", .76),
 }
 MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF57"}
+TEXT_ALIGNMENTS = ("Izquierda", "Centrado", "Derecha")
 POMODORO_SOUNDS = ("Sin sonido", "Suave", "Doble")
 DEFAULTS = dict(snap=True,marker="Rojo",margin=32,opacity=90,theme="Oscuro",
-                font="Monoespaciada",font_size=17,padding=20,reopen_last=True,
+                font="Monoespaciada",text_align="Centrado",font_size=17,padding=20,reopen_last=True,
                 locked_reading=False,pomodoro=False,focus_minutes=25,break_minutes=5,
                 focus_blocks=4,long_break_minutes=15,pomodoro_sound="Sin sonido")
 
@@ -25,7 +26,7 @@ def validate(raw):
     result = dict(DEFAULTS)
     if not isinstance(raw,dict):
         return result
-    for key, allowed in {"snap":(True,False), "reopen_last":(True,False), "marker":MARKERS, "theme":THEMES, "font":FONTS,
+    for key, allowed in {"snap":(True,False), "reopen_last":(True,False), "marker":MARKERS, "theme":THEMES, "font":FONTS, "text_align":TEXT_ALIGNMENTS,
                          "opacity":(90,95,100),"margin":range(24,73),
                          "font_size":range(12,33),"padding":range(8,37),"pomodoro":(True,False),"locked_reading":(True,False),
                          "focus_minutes":range(1,61),"break_minutes":range(1,31),

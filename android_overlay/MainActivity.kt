@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
@@ -266,6 +267,7 @@ class LockedReadingActivity : Activity() {
     private var ink = Color.rgb(237,244,246)
     private var fontSize = 17f
     private var opacity = 90
+    private var textAlign = Paint.Align.CENTER
     private var markerColor = 0xffff5353.toInt()
     private var snap = true
     private var margin = 32
@@ -361,6 +363,11 @@ class LockedReadingActivity : Activity() {
         fontSize = document.getInt("font_size").coerceIn(12,32).toFloat()
         opacity = document.getInt("mask_opacity").coerceIn(90,100)
         markerColor = Color.parseColor(document.getString("marker"))
+        textAlign = when (document.optString("text_align")) {
+            "Izquierda" -> Paint.Align.LEFT
+            "Derecha" -> Paint.Align.RIGHT
+            else -> Paint.Align.CENTER
+        }
         snap = document.getBoolean("snap")
         margin = document.getInt("margin").coerceIn(24,72)
         padding = document.getInt("padding").coerceIn(8,36)
@@ -485,6 +492,8 @@ class LockedReadingActivity : Activity() {
         private var pointerY = Float.NaN
         private var guideTop = Float.NaN
         private var dragging = false
+        private var pageCue = false
+        private var lastLineCueMillis = -1L
         private var validDrag = false
         private var startY = 0f
         private var startRow = 0
@@ -509,6 +518,20 @@ class LockedReadingActivity : Activity() {
         private fun isEdge(event: MotionEvent) = event.y >= bottom() ||
             (width > 2 * dp(32) && (event.x < dp(32) || event.x >= width - dp(32)))
 
+        fun pageHaptic() {
+            if (!canRead()) return
+            // Android's haptic preference still applies; do not override it.
+            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        }
+
+        private fun lineHaptic() {
+            val now = SystemClock.elapsedRealtime()
+            if (lastLineCueMillis < 0 || now - lastLineCueMillis >= 45) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                lastLineCueMillis = now
+            }
+        }
+
         fun resetPoint() {
             pointerX = Float.NaN
             pointerY = Float.NaN
@@ -527,16 +550,21 @@ class LockedReadingActivity : Activity() {
             canvas.drawRect(0f,0f,width.toFloat(),bottom(),paint)
             paint.color = ink
             paint.typeface = face
-            paint.textAlign = Paint.Align.LEFT
-            val left = dp(padding).toFloat()
+            paint.textAlign = textAlign
+            val side = dp(padding).toFloat()
+            val textX = when (textAlign) {
+                Paint.Align.LEFT -> side
+                Paint.Align.RIGHT -> width - side
+                else -> width / 2f
+            }
             val preferredSize = dp(fontSize.toInt()).toFloat().coerceAtMost(row * .78f)
             for ((i,line) in lines.withIndex()) {
                 paint.textSize = preferredSize
                 val measured = paint.measureText(line)
-                val available = (width - 2*left).coerceAtLeast(1f)
+                val available = (width - 2*side).coerceAtLeast(1f)
                 if (measured > available) paint.textSize *= available / measured
                 val baseline = top() + row * (i + .5f) - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawText(line,left,baseline,paint)
+                canvas.drawText(line,textX,baseline,paint)
             }
             val aperture = if (guideTop.isNaN()) top() + book.row * row else guideTop
             paint.color = Color.argb((opacity / 100f * 255).toInt(),0,0,0)
@@ -549,6 +577,7 @@ class LockedReadingActivity : Activity() {
             paint.typeface = Typeface.MONOSPACE
             paint.textSize = dp(11).toFloat()
             val y = bottom() + dp(12) - (paint.ascent() + paint.descent()) / 2f
+            paint.textAlign = Paint.Align.LEFT
             canvas.drawText(hour.format(Date()),dp(10).toFloat(),y,paint)
             val elapsed = (sessionMillis + liveMillis(SystemClock.elapsedRealtime())) / 1000
             paint.textAlign = Paint.Align.CENTER
@@ -576,6 +605,7 @@ class LockedReadingActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     validDrag = !isEdge(event)
                     dragging = false
+                    pageCue = false
                     startY = event.y
                     startRow = book.row
                 }
@@ -584,14 +614,23 @@ class LockedReadingActivity : Activity() {
                     dragging = true
                     val clearance = if (snap) (row - dp(12)).coerceIn(dp(8).toFloat(),dp(20).toFloat()) else dp(20).toFloat()
                     val a = (event.y - clearance - row).coerceIn(top(),top()+row*(lines.size-1))
-                    book.row = ((a-top())/row).toInt().coerceIn(lines.indices)
+                    val nextRow = ((a-top())/row).toInt().coerceIn(lines.indices)
+                    val atPageEnd = event.y >= bottom() && book.index < book.pages.lastIndex
+                    if (atPageEnd && !pageCue) {
+                        pageHaptic()
+                        pageCue = true
+                    } else if (!atPageEnd && nextRow != book.row) {
+                        lineHaptic()
+                    }
+                    if (!atPageEnd) pageCue = false
+                    book.row = nextRow
                     guideTop = if (snap) top()+book.row*row else a
                     pointerX = event.x
                     pointerY = event.y + dp(12)
                     invalidate()
                 }
                 MotionEvent.ACTION_UP -> if (dragging) {
-                    if (event.y >= bottom() && book.index < book.pages.lastIndex) movePage(1)
+                    if (event.y >= bottom() && book.index < book.pages.lastIndex) movePage(1, haptic = !pageCue)
                     else remember(book)
                     dragging = false
                 }
@@ -620,11 +659,12 @@ class LockedReadingActivity : Activity() {
         return units
     }
 
-    private fun movePage(step: Int) {
+    private fun movePage(step: Int, haptic: Boolean = true) {
         if (!canRead()) return
         val book = books[selected]
         val target = (book.index + step).coerceIn(book.pages.indices)
         if (target == book.index) return
+        if (haptic) reader.pageHaptic()
         leaveScreen(book, step > 0)
         book.index = target
         book.row = 0

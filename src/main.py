@@ -530,13 +530,17 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         if not library.books:
             page.show_dialog(ft.SnackBar(ft.Text("Primero agrega un PDF o EPUB a tu biblioteca.")))
             return
-        options = [(key, ft.Checkbox(label=item["title"][:85], value=False))
+        options = [(key, item["title"], ft.Checkbox(value=False, tooltip=item["title"]))
                    for key, item in library.ordered_items()]
+        rows = [ft.Row(controls=[
+            check,
+            ft.Text(title, expand=True, size=14, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+        ]) for _,title,check in options]
         notice = ft.Text("Elige de uno a cinco libros. Su contenido quedará visible sin PIN.", size=12)
 
         def begin(_):
             nonlocal locked_session
-            selected = [key for key, check in options if check.value]
+            selected = [key for key, _, check in options if check.value]
             try:
                 width = page.width or 360
                 height = page.height or 640
@@ -553,7 +557,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         page.show_dialog(ft.AlertDialog(
             modal=True, title=ft.Text("Modo Cacomixtle"),
             content=ft.Container(width=370,height=270,content=ft.Column(
-                controls=[notice,*[check for _,check in options]],scroll=ft.ScrollMode.AUTO)),
+                controls=[notice,*rows],scroll=ft.ScrollMode.AUTO)),
             actions=[ft.TextButton("Cancelar",on_click=lambda _: page.pop_dialog()),
                      ft.TextButton("Preparar",on_click=begin)],
         ))

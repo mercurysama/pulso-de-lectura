@@ -29,6 +29,7 @@ def arm(directory, books, selected, *, width, height, settings):
         output.append(dict(id=key, title=item["title"], pages=pages, index=index, line=line))
     payload = json.dumps(dict(token=token, books=output, theme=settings["theme"],
                               font_size=settings["font_size"], font=settings["font"],
+                              text_align=settings["text_align"],
                               mask_opacity=settings["opacity"], marker=MARKERS[settings["marker"]],
                               snap=settings["snap"], margin=settings["margin"],
                               padding=settings["padding"], row_height=settings["row"]), ensure_ascii=False).encode("utf-8")

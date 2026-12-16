@@ -42,7 +42,7 @@ class LockedReadingTest(unittest.TestCase):
     def test_disabled_by_default_then_catalog_selection(self):
         with TemporaryDirectory() as storage:
             books = {"chosen":{"title":"Elegido","text":"Texto de lectura."},
-                     "hidden":{"title":"No elegido","text":"Texto privado."}}
+                     "hidden":{"title":"Título_del_libro_"*18,"text":"Texto privado."}}
             (Path(storage)/"books.json").write_text(json.dumps(books))
             page = PageFake()
             page.services = []
@@ -65,13 +65,21 @@ class LockedReadingTest(unittest.TestCase):
                 page.dialog.actions[0].on_click(None)
                 self.assertEqual(header()[1].tooltip,"Modo Cacomixtle")
                 header()[1].on_click(None)
-                checkbox = next(c for c in page.dialog.content.content.controls
-                                if isinstance(c,ft.Checkbox) and c.label=="Elegido")
+                rows = [control for control in page.dialog.content.content.controls
+                        if isinstance(control,ft.Row)]
+                chosen, long_title = sorted(rows, key=lambda row: len(row.controls[1].value))
+                checkbox = chosen.controls[0]
+                self.assertIsInstance(checkbox,ft.Checkbox)
+                self.assertTrue(long_title.controls[1].expand)
+                self.assertEqual(long_title.controls[1].max_lines,2)
+                self.assertEqual(long_title.controls[1].overflow,ft.TextOverflow.ELLIPSIS)
+                self.assertEqual(long_title.controls[0].tooltip,books["hidden"]["title"])
                 checkbox.value = True
                 page.dialog.actions[1].on_click(None)
                 payload = json.loads((Path(storage)/REQUEST).read_text())
                 self.assertEqual([b["id"] for b in payload["books"]],["chosen"])
                 self.assertEqual(payload["theme"], ["#101820", "#EDF4F6"])
+                self.assertEqual(payload["text_align"], "Centrado")
 
 if __name__ == "__main__":
     unittest.main()

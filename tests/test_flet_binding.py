@@ -277,6 +277,21 @@ class FletBindingTest(unittest.TestCase):
             self.gesture.on_tap_up(at(40,100))
             self.assertEqual(hud.shapes[3].value, f"0:02 · {round(screen_words*60/2.5)} ppm")
 
+    def test_text_alignment_changes_anchor_without_reflow(self):
+        self.assertTrue(all(item.alignment == ft.Alignment.CENTER and item.x == 180
+                            for item in self.text.shapes))
+        before = [item.value for item in self.text.shapes]
+        self.gesture.on_double_tap(None)
+        tab = settings_tabs(self.page.dialog).content.controls[1].controls[3].content.controls
+        control = next(c for c in tab if isinstance(c,ft.Dropdown) and c.label=="Alineación")
+        self.assertEqual(control.value,"Centrado")
+        for choice, x, align in (("Derecha",340,ft.Alignment.CENTER_RIGHT),
+                                  ("Izquierda",20,ft.Alignment.CENTER_LEFT)):
+            control.value = choice
+            control.on_select(SimpleNamespace(control=control))
+            self.assertTrue(all(item.alignment == align and item.x == x for item in self.text.shapes))
+            self.assertEqual([item.value for item in self.text.shapes],before)
+
     def test_resize_and_last_line(self):
         self.text.on_resize(SimpleNamespace(width=710,height=350))
         self.gesture.on_pan_update(at(40,last_line_finger_y(len(self.text.shapes))))
