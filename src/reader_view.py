@@ -3,7 +3,7 @@ import flet as ft
 import flet.canvas as cv
 
 from reader import TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
-from reader_prefs import FONTS, MARKERS, THEMES
+from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, THEMES
 
 POINT_RADIUS = 9
 HUD_STYLE = ft.TextStyle(size=11, color="#A3ADB5", font_family="GuiaMono")
@@ -175,7 +175,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),
                  ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Pulso vibra al cambiar de fase."),
                  ft.Text("Minutos de lectura"),slider("focus_minutes",1,60,59,"min"),
-                 ft.Text("Minutos de descanso"),slider("break_minutes",1,30,29,"min")),
+                 ft.Text("Minutos de descanso corto"),slider("break_minutes",1,30,29,"min"),
+                 ft.Text("Bloques de lectura antes del descanso largo"),slider("focus_blocks",2,8,6,""),
+                 ft.Text("Minutos de descanso largo"),slider("long_break_minutes",1,60,59,"min"),
+                 dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS)),
         ]),
     ]))
     panel = ft.Container(expand=True,bgcolor="#212931",border_radius=12,padding=6,content=tabs)

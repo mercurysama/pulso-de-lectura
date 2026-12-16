@@ -7,7 +7,7 @@ from time import monotonic
 from books import Library, Reading, words
 from catalog_view import catalog_panel
 from reader_prefs import Preferences, FONTS
-from pomodoro import Pomodoro
+from pomodoro import Pomodoro, request_alarm
 from document_intake import DocumentIntake, has_pending_document
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
@@ -66,11 +66,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             seconds = session.seconds(monotonic())
             timer = None
             if state["pomodoro"]:
-                fill, resting = pomodoro.progress(seconds,state["focus_minutes"],state["break_minutes"])
+                fill, resting = pomodoro.progress(
+                    seconds,state["focus_minutes"],state["break_minutes"],
+                    state["focus_blocks"],state["long_break_minutes"])
                 previous = state.get("pomodoro_resting")
                 state["pomodoro_resting"] = resting
-                if previous is not None and resting != previous and haptic is not None:
-                    page.run_task(pomodoro_tick)
+                if previous is not None and resting != previous:
+                    if haptic is not None:
+                        page.run_task(pomodoro_tick)
+                    if getattr(page,"platform",None) == ft.PagePlatform.ANDROID:
+                        request_alarm(storage,state["pomodoro_sound"])
                 timer = fill, resting, pomodoro.paused
             draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer)
 
@@ -398,7 +403,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def set_pref(key, value, reflow=False, redraw_text=False):
         old_line = line_index(state["finger"]) if key == "snap" and not state["catalog"] else None
-        if key in {"pomodoro","focus_minutes","break_minutes"} and state[key] != value:
+        if key in {"pomodoro","focus_minutes","break_minutes","focus_blocks","long_break_minutes"} and state[key] != value:
             pomodoro.reset(session.seconds(monotonic()))
             state.pop("pomodoro_resting",None)
         state[key] = value
