@@ -1,0 +1,1 @@
+Internal refactor for easier maintenance. The line guide, gestures, bookmarks, favorites, and reading progress are unchanged.

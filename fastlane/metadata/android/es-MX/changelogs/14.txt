@@ -1,0 +1,1 @@
+Reorganización interna del lector para facilitar el mantenimiento. Se conservan la guía por renglón, los gestos, los marcadores, los favoritos y el avance de lectura.

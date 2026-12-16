@@ -1,0 +1,1 @@
+Offline PDF and EPUB reader with a line-by-line reading guide

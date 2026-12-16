@@ -1,8 +1,8 @@
 # Pulso de Lectura
 
-Lector experimental para Android en Python y Flet. Procesa PDF y EPUB en el teléfono sin servidor. Una franja descubre el renglón de lectura mientras el resto del texto queda detrás de una máscara negra.
+Lector para Android en Python y Flet. Procesa PDF y EPUB en el teléfono sin servidor. Una franja descubre el renglón de lectura mientras el resto del texto queda detrás de una máscara negra.
 
-## v0.3.8 · Previa a la versión estable
+## v1.0.0 · Actualización privada
 
 1. Instala encima de la APK anterior, sin desinstalar, para conservar datos. Abre **Mis libros → +** y selecciona un PDF de texto o un EPUB refluible sin DRM. También puedes usar **Abrir con → Pulso de Lectura** en el explorador.
 2. Cierra y vuelve a abrir la app: aparece Latido al cargar y, por defecto, Pulso retoma el último libro en el renglón guardado. Un archivo abierto desde el explorador tiene prioridad. Vuelve a **Mis libros** desde el menú de lectura. En la pestaña **Historial**, lo último que abriste queda arriba. El panel se mantiene fijo y los libros se desplazan dentro; el botón + queda fuera. Un toque en el título muestra el nombre completo y las estadísticas; dos toques abren el libro. La estrella a la derecha añade o quita el libro de **Favoritos** y conserva tu selección al reiniciar. En ambas pestañas los títulos largos se acortan en la lista. La versión anterior no guardaba fechas de apertura: los libros antiguos quedan en orden inverso de importación hasta que se reabran.
@@ -24,7 +24,7 @@ Los documentos abiertos desde el explorador se copian a una bandeja privada temp
 
 Esta prueba lee texto, no reproduce la maquetación original ni imágenes. EPUB: texto ajustable, sin DRM ni diseño fijo, en el [orden de lectura del EPUB](https://www.w3.org/TR/epub-33/#sec-spine-elem). PDF: texto seleccionable, sin contraseña ni OCR, hasta 500 páginas; encabezados, pies y columnas complejas pueden requerir revisión. El selector admite archivos de hasta 35 MB. El tiempo activo y el ritmo estimado son métricas de la guía, no mediciones exactas, y pueden cambiar si se redistribuye el texto. La apertura externa de PDF se verificó en la v0.2.1 en un Android físico; En Android se verificaron EPUB, preferencias, reapertura, pantalla de arranque y el toque de cambio de página. La franja informativa se vio en Android; la intensidad de renglón se reajustó porque no se percibía. La salida, los gestos y la intensidad nueva deben comprobarse en el teléfono para esta versión.
 
-Esta previa conserva el comportamiento de lectura, mantiene el orden de las acciones de v0.3.6 y añade una pestaña de favoritos al panel antes de la refactorización. No es la versión estable.
+La v1.0.0 reorganiza la importación, la lógica de toques y tiempo de sesión, y la vista del lector. Conserva el comportamiento y los datos de la base estable 0.3.8. El Pomodoro y el nuevo resumen flotante quedan para una iteración posterior. La [preparación para F-Droid](docs/F-DROID.md) es un borrador; la app aún no se ha enviado al catálogo.
 
 ## Compilar y ejecutar pruebas
 

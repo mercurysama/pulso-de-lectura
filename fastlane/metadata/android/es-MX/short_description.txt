@@ -1,0 +1,1 @@
+Lector sin conexión de PDF y EPUB con guía por renglón
