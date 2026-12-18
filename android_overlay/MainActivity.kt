@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -46,6 +47,8 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val MAX_BYTES = 35L * 1024L * 1024L
         private const val LOCK_MARKER = ".pulso-lock-request"
+        private const val PICK_BOOK_MARKER = ".pulso-pick-book"
+        private const val PICK_BOOK_REQUEST = 0x5042
         private const val EXIT_MARKER = ".pulso-exit"
         private const val SOFT_TONE_MARKER = ".pulso-tone-soft"
         private const val DOUBLE_TONE_MARKER = ".pulso-tone-double"
@@ -55,10 +58,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private var exitObserver: FileObserver? = null
+    private var pickerInFlight = false
     private var pomodoroTone: ToneGenerator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pickerInFlight = savedInstanceState?.getBoolean("pulsoBookPicker") ?: false
         enterImmersiveMode()
         if (savedInstanceState == null) receiveBook(intent)
     }
@@ -84,7 +89,7 @@ class MainActivity : FlutterFragmentActivity() {
         // Same app-private directory as FLET_APP_STORAGE_DATA.
         val root = File(filesDir, "data")
         if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) return
-        val markers = setOf(EXIT_MARKER, SOFT_TONE_MARKER, DOUBLE_TONE_MARKER, LOCK_MARKER)
+        val markers = setOf(EXIT_MARKER, SOFT_TONE_MARKER, DOUBLE_TONE_MARKER, LOCK_MARKER, PICK_BOOK_MARKER)
         // Discard requests left over from a process that stopped watching.
         markers.forEach { File(root, it).delete() }
         exitObserver = object : FileObserver(root.absolutePath, FileObserver.MOVED_TO) {
@@ -98,7 +103,11 @@ class MainActivity : FlutterFragmentActivity() {
                         return@runOnUiThread
                     }
                     if (!marker.delete()) return@runOnUiThread
-                    if (path == EXIT_MARKER) finish() else playPomodoroTone(path == DOUBLE_TONE_MARKER)
+                    when (path) {
+                        PICK_BOOK_MARKER -> launchBookPicker()
+                        EXIT_MARKER -> finish()
+                        else -> playPomodoroTone(path == DOUBLE_TONE_MARKER)
+                    }
                 }
             }
         }.also { it.startWatching() }
@@ -178,18 +187,71 @@ class MainActivity : FlutterFragmentActivity() {
         receiveBook(intent)
     }
 
-    private fun receiveBook(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val manager = getSystemService(KeyguardManager::class.java)
-        if (manager == null || manager.isDeviceLocked || manager.isKeyguardLocked) return
-        val extension = when (intent.type) {
-            "application/pdf" -> "pdf"
-            "application/epub+zip" -> "epub"
-            else -> return
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("pulsoBookPicker", pickerInFlight)
+        super.onSaveInstanceState(outState)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchBookPicker() {
+        if (pickerInFlight || !canReadDocuments()) return
+        val request = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "application/epub+zip"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val fallbackName = "Documento." + extension
+        pickerInFlight = true
+        try {
+            startActivityForResult(request, PICK_BOOK_REQUEST)
+        } catch (_: ActivityNotFoundException) {
+            pickerInFlight = false
+            Toast.makeText(this, "Android no encontró un selector de documentos.", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            pickerInFlight = false
+            Toast.makeText(this, "No se pudo abrir el selector de documentos.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_BOOK_REQUEST) return
+        pickerInFlight = false
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        if (uri.scheme != "content" || !canReadDocuments()) return
+        val extension = try {
+            bookExtension(contentResolver.getType(uri))
+        } catch (_: Exception) { null }
+        if (extension == null) {
+            Toast.makeText(this, "Elige un archivo PDF o EPUB.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        enqueueBook(uri, extension)
+    }
+
+    private fun canReadDocuments(): Boolean {
+        val manager = getSystemService(KeyguardManager::class.java)
+        return manager != null && !manager.isDeviceLocked && !manager.isKeyguardLocked
+    }
+
+    private fun bookExtension(type: String?): String? = when (type) {
+        "application/pdf" -> "pdf"
+        "application/epub+zip" -> "epub"
+        else -> null
+    }
+
+    private fun receiveBook(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW || !canReadDocuments()) return
+        val extension = bookExtension(intent.type) ?: return
         val uri = intent.data ?: return
         if (uri.scheme != "content") return
+        enqueueBook(uri, extension)
+    }
+
+    private fun enqueueBook(uri: Uri, extension: String) {
+        val fallbackName = "Documento." + extension
         val ctx = applicationContext
         try {
             executor.execute {
