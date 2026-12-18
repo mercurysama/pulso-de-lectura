@@ -262,12 +262,24 @@ class FletBindingTest(unittest.TestCase):
             reading_clock.return_value = 10.0
             self.text.on_resize(SimpleNamespace(width=360,height=640))
             f = last_line_finger_y(1)
-            self.gesture.on_pan_start(at(100,f))
-            self.gesture.on_pan_update(at(100,f))
-            reading_clock.return_value = 11.5
-            self.gesture.on_pan_update(at(100,last_line_finger_y(2)))
-            reading_clock.return_value = 12.5
+            # Waiting with the screen open, and holding elsewhere, do not count.
+            reading_clock.return_value = 20
+            self.gesture.on_pan_down(at(110,f))
+            reading_clock.return_value = 30
+            self.gesture.on_pan_cancel(None)
+            # A stationary hold on the point still counts, even without a drag.
+            reading_clock.return_value = 40
+            self.gesture.on_pan_down(at(180,f))
+            reading_clock.return_value = 41
+            self.gesture.on_pan_cancel(None)
+            # A later valid hold adds to the same screen, without the idle gap.
+            reading_clock.return_value = 60
+            self.gesture.on_pan_down(at(180,f))
+            self.gesture.on_pan_start(at(180,f))
+            self.gesture.on_pan_update(at(180,last_line_finger_y(2)))
+            reading_clock.return_value = 61.5
             self.gesture.on_pan_end(None)
+            reading_clock.return_value = 100
             hud = self.gesture.content.controls[-2].content
             self.assertEqual(hud.shapes[3].value,"0:00 · — ppm")
             from books import words

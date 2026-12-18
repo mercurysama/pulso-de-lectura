@@ -56,6 +56,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
     session = SessionClock()
     screen_pace = ScreenPace()
+    screen_contact = False
 
     def complete_screen():
         lines = state["pages"][state["index"]]
@@ -67,11 +68,25 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     state["android"] = getattr(page,"platform",None) == ft.PagePlatform.ANDROID
 
     def sync_session():
+        nonlocal screen_contact
         running = foreground and not (state["catalog"] or state["menu"] or state["finished"])
         now = monotonic()
         session.sync(running, now)
         visible = state["pages"][state["index"]] if state["pages"] else None
-        screen_pace.sync(visible, running, now)
+        if not running:
+            screen_contact = False
+        screen_pace.sync(visible, running and screen_contact, now)
+
+    def end_screen_contact():
+        nonlocal screen_contact
+        screen_contact = False
+        sync_session()
+
+    def touches_marker(pos):
+        x, y = state["point"] or (state["width"]/2, state["finger"])
+        x = max(POINT_RADIUS, min(state["width"]-POINT_RADIUS,x))
+        y = max(POINT_RADIUS, min(state["height"]-POINT_RADIUS,y))
+        return (pos.x-x)**2 + (pos.y-y)**2 <= POINT_RADIUS**2
 
     def update_hud():
         sync_session()
@@ -199,12 +214,18 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         return in_back_gesture_edge(pos.x,state["width"]) or in_control_margin(pos.y,state["height"],state["margin"])
 
     def pan_down(e):
+        nonlocal screen_contact
         # The control strip advances only when a drag has come from the text.
         # An Android swipe starting there belongs to the system, not the reader.
         state["edge_pan"] = outside_reader(e.local_position)
         state["pan_previous"] = (state["finger"],state["point"])
+        screen_contact = (not state["edge_pan"] and foreground and
+                          not (state["catalog"] or state["menu"] or state["finished"]) and
+                          touches_marker(e.local_position))
+        sync_session()
 
     def pan_cancel(_):
+        end_screen_contact()
         previous = state.pop("pan_previous",None)
         moved = state["dragging"] or state.get("pan_line") is not None
         state.update(edge_pan=False, dragging=False, pan_line=None, reached_last=False, margin_feedback=False)
@@ -251,6 +272,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         redraw()
 
     def pan_end(_):
+        end_screen_contact()
         state.pop("pan_previous",None)
         if state.pop("edge_pan",False):
             return
@@ -316,6 +338,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         return False
 
     async def collect_tap(e):
+        end_screen_contact()
         pos = e.local_position
         if toggle_tomato(pos):
             invalidate_taps()
@@ -348,6 +371,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             persist()
 
     def jump(index, row=0):
+        end_screen_contact()
         invalidate_taps()
         screen_pace.discard()
         meter.current = None
@@ -491,6 +515,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def open_book(key=None, remember=True):
         nonlocal record, meter
+        end_screen_contact()
         invalidate_taps()
         if key and remember:
             library.mark_opened(key)

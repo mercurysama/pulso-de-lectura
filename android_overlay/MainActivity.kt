@@ -284,6 +284,7 @@ class LockedReadingActivity : Activity() {
     private var lastPaintSecond = -1L
     private var sessionMillis = 0L
     private var screenMillis = 0L
+    private var screenContactSince: Long? = null
     private var activeSince: Long? = null
     private var lastScreenSeconds = 0L
     private var lastScreenRate: Int? = null
@@ -292,20 +293,30 @@ class LockedReadingActivity : Activity() {
     private fun liveMillis(now: Long) = activeSince?.let { (now-it).coerceAtLeast(0) } ?: 0L
 
     private fun readingActive(active: Boolean) {
+        if (!active) screenContact(false)
         val now = SystemClock.elapsedRealtime()
         if (active && activeSince == null) activeSince = now
         if (!active && activeSince != null) {
             val change = liveMillis(now)
             sessionMillis += change
-            screenMillis += change
             activeSince = null
+        }
+    }
+
+    private fun screenContact(active: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (active && screenContactSince == null) screenContactSince = now
+        if (!active) {
+            screenContactSince?.let { screenMillis += (now-it).coerceAtLeast(0) }
+            screenContactSince = null
         }
     }
 
     private fun leaveScreen(book: Book, forward: Boolean) {
         val now = SystemClock.elapsedRealtime()
         val delta = liveMillis(now)
-        val elapsed = screenMillis + delta
+        screenContact(false)
+        val elapsed = screenMillis
         if (forward && elapsed >= 1000) {
             val count = book.pages[book.index].sumOf { wordPattern.findAll(it).count() }
             if (count > 0) {
@@ -596,7 +607,13 @@ class LockedReadingActivity : Activity() {
         override fun performClick(): Boolean = super.performClick()
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!canRead()) return false
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                screenContact(false)
+            }
+            if (!canRead()) {
+                screenContact(false)
+                return false
+            }
             taps.onTouchEvent(event)
             val book = books[selected]
             val lines = book.pages[book.index]
@@ -608,6 +625,13 @@ class LockedReadingActivity : Activity() {
                     pageCue = false
                     startY = event.y
                     startRow = book.row
+                    val aperture = if (guideTop.isNaN()) top()+book.row*row else guideTop
+                    val x = if (pointerX.isNaN()) width/2f else pointerX.coerceIn(0f,width.toFloat())
+                    val y = if (pointerY.isNaN()) aperture+row+dp(12) else pointerY.coerceIn(0f,bottom())
+                    val dx = event.x-x
+                    val dy = event.y-y
+                    screenContact(validDrag && lines.isNotEmpty() && lockedDialog?.isShowing != true &&
+                        dx*dx+dy*dy <= dp(9)*dp(9))
                 }
                 MotionEvent.ACTION_MOVE -> if (validDrag && lines.isNotEmpty() &&
                     (dragging || kotlin.math.abs(event.y - startY) >= dp(7))) {
