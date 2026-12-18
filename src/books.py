@@ -70,7 +70,13 @@ class Library:
     def mark_opened(self, key):
         if key in self.books:
             opened = max((x.get("opened_order", 0) for x in self.books.values()), default=0)
+            self.books[key].pop("hidden_from_history", None)
             self.books[key]["opened_order"] = opened + 1
+            self.save()
+
+    def hide_from_history(self, key):
+        if key in self.books and self.books[key].get("hidden_from_history") is not True:
+            self.books[key]["hidden_from_history"] = True
             self.save()
 
     def ordered_items(self):

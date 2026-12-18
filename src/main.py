@@ -562,6 +562,17 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                      ft.TextButton("Preparar",on_click=begin)],
         ))
 
+    def history_menu(key):
+        def remove(_):
+            library.hide_from_history(key)
+            page.pop_dialog()
+            show_catalog()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=False,
+            actions=[ft.TextButton("Quitar del historial", on_click=remove)],
+        ))
+
     def show_catalog():
         state["catalog"] = True
         invalidate_taps()
@@ -581,6 +592,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 ]),
                 catalog_panel(library.ordered_items(), open_book, stats_rows, library.save,
                               selected_index=state.get("catalog_tab",0),
+                              on_history_long_press=history_menu,
                               on_tab_change=lambda e: state.update(catalog_tab=e.control.selected_index)),
             ])),
             ft.Container(bottom=CATALOG_PLUS_BOTTOM, right=16, content=ft.FloatingActionButton(

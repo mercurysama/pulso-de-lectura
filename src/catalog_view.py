@@ -7,10 +7,12 @@ FAVORITE = "#F4C95D"
 MUTED = "#9EAEB6"
 
 
-def catalog_panel(items, open_book, stats_rows, save, *, selected_index=0, on_tab_change=None):
+def catalog_panel(items, open_book, stats_rows, save, *, selected_index=0, on_tab_change=None, on_history_long_press=None):
     items = list(items)
     history_stars = {}
     show_hint = "Un toque: datos · Dos toques: abrir"
+    history_hint = (show_hint + " · Mantén pulsado para quitar"
+                    if on_history_long_press else show_hint)
 
     def refresh(control):
         if control.parent is not None:
@@ -36,9 +38,10 @@ def catalog_panel(items, open_book, stats_rows, save, *, selected_index=0, on_ta
         else:
             item["favorite"] = True
         save()
-        star = history_stars[key]
-        decorate(star, item.get("favorite") is True)
-        refresh(star)
+        star = history_stars.get(key)
+        if star is not None:
+            decorate(star, item.get("favorite") is True)
+            refresh(star)
         rebuild_favorites()
         refresh(favorites)
 
@@ -66,6 +69,8 @@ def catalog_panel(items, open_book, stats_rows, save, *, selected_index=0, on_ta
                 expand=True,
                 on_tap=lambda _, panel=details_box: toggle(panel),
                 on_double_tap=lambda _, book_key=key: open_book(book_key),
+                on_long_press=(lambda _, book_key=key: on_history_long_press(book_key))
+                    if remember_stars and on_history_long_press else None,
                 content=ft.Row(spacing=8, controls=[
                     ft.Text(title, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                             weight=ft.FontWeight.W_500),
@@ -92,8 +97,9 @@ def catalog_panel(items, open_book, stats_rows, save, *, selected_index=0, on_ta
                             [hint("Toca la estrella junto a un libro para guardarlo aquí.")])
 
     # Each list owns its own detail widgets. The independent star never opens the book.
-    history.controls = ([hint(show_hint), *make_cards(items, remember_stars=True)] if items else
-                       [hint("Agrega un PDF o EPUB con el botón +.")])
+    entries = [(key,item) for key,item in items if item.get("hidden_from_history") is not True]
+    history.controls = ([hint(history_hint), *make_cards(entries, remember_stars=True)] if entries else
+                       [hint("Todavía no hay libros en el historial.")])
     rebuild_favorites()
     content = ft.Column(spacing=8, controls=[
         ft.TabBar(scrollable=False,tabs=[ft.Tab(label="Historial"),ft.Tab(label="Favoritos")]),

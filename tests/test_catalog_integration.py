@@ -113,6 +113,59 @@ class CatalogIntegrationTest(unittest.TestCase):
             self.assertEqual(refreshed_history.controls[1].content.controls[0].controls[-1].icon,ft.Icons.STAR_BORDER_ROUNDED)
             self.assertEqual(len(catalog_lists(app())[1].controls),1)
 
+    def test_history_long_press_preserves_progress_favorite_and_startup_order(self):
+        def app():
+            page = SimpleNamespace(width=360,height=640,services=[],dialog=None)
+            page.add = lambda root: setattr(page,"root",root)
+            page.show_dialog = lambda dialog: setattr(page,"dialog",dialog)
+            page.pop_dialog = lambda: setattr(page,"dialog",None)
+            main(page)
+            return page
+
+        def leave_reader(page):
+            page.root.content.content.controls[-1].content.controls[-1].on_click(None)
+
+        initial = {"title":"Mi libro","text":"Texto de prueba.","anchor":0,"words":3,
+                   "seconds":5,"opened_order":2,"favorite":True,"bookmarks":[0]}
+        with TemporaryDirectory() as directory, patch.dict("os.environ",{"FLET_APP_STORAGE_DATA":directory}), patch.object(ft.SafeArea,"update"):
+            db = Path(directory)/"books.json"
+            preferences = Path(directory)/"reader-settings.json"
+            preferences.write_text('{"reopen_last":false}')
+            db.write_text(json.dumps({"k":initial}))
+            page = app()
+            history, favorites = catalog_lists(page)
+            card = history.controls[1]
+            heading = book_heading(card)
+            heading.on_tap(None)
+            self.assertTrue(card.content.controls[1].visible)
+            heading.on_long_press(None)
+            self.assertFalse(page.dialog.modal)
+            self.assertEqual(len(page.dialog.actions),1)
+            self.assertEqual(page.dialog.actions[0].content,"Quitar del historial")
+            page.pop_dialog()
+            self.assertEqual(json.loads(db.read_text())["k"],initial)
+            heading.on_long_press(None)
+            page.dialog.actions[0].on_click(None)
+            self.assertIsNone(page.dialog)
+            history, favorites = catalog_lists(page)
+            self.assertEqual(len(history.controls),1)
+            self.assertEqual(len(favorites.controls),2)
+            self.assertIsNone(book_heading(favorites.controls[1]).on_long_press)
+            hidden = json.loads(db.read_text())["k"]
+            self.assertEqual(hidden,{**initial,"hidden_from_history":True})
+
+            preferences.write_text('{"reopen_last":true}')
+            page = app()
+            self.assertIsInstance(page.root.content,ft.GestureDetector)
+            leave_reader(page)
+            history, favorites = catalog_lists(page)
+            self.assertEqual(len(history.controls),1)
+            self.assertEqual(json.loads(db.read_text())["k"],hidden)
+            book_heading(favorites.controls[1]).on_double_tap(None)
+            leave_reader(page)
+            self.assertEqual(len(catalog_lists(page)[0].controls),2)
+            self.assertEqual(json.loads(db.read_text())["k"],{**initial,"opened_order":3})
+
     def test_settings_survive_new_app_session(self):
         def new_reader():
             class TestPage:
