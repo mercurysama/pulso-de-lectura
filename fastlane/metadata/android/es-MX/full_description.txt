@@ -1,5 +1,5 @@
-Pulso de Lectura abre PDF con texto seleccionable y EPUB de texto ajustable directamente en tu teléfono, sin servidor. Desliza la guía para concentrarte en un renglón a la vez.
+Desliza el dedo para leer renglón por renglón, sin conexión. Pulso de Lectura deja visible el renglón que estás leyendo y atenúa los demás. Abre PDF con texto seleccionable y EPUB de texto ajustable.
 
-Ajusta la letra, el tema y la máscara. Guarda marcadores, organiza libros en Historial y Favoritos, y retoma la lectura donde la dejaste. Consulta el tiempo activo y una estimación de tu ritmo.
+Cambia la letra, el tema y la máscara. Guarda marcadores, organiza tus libros con Historial y Favoritos y retoma la lectura donde la dejaste. Consulta el tiempo activo y una estimación de tu ritmo.
 
-Pulso no admite OCR para PDF escaneados ni EPUB con DRM o diseño fijo.
+No incluye OCR para PDF escaneados ni admite EPUB con DRM o diseño fijo.
