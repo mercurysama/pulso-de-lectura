@@ -1,5 +1,5 @@
-Pulso de Lectura opens selectable-text PDFs and reflowable EPUB books directly on your phone, without a server. Drag the guide to focus on one line at a time.
+Slide your finger to read line by line, offline. Pulso de Lectura keeps the current line visible and dims the rest. Open selectable-text PDFs and reflowable EPUBs.
 
-Adjust the font, theme, and reading mask. Save bookmarks, organize books in History and Favorites, and pick up where you left off. See your active reading time and estimated reading pace.
+Adjust the font, theme, and reading mask. Save bookmarks, keep track of books with History and Favorites, and pick up where you left off. See your active reading time and estimated reading pace.
 
-Pulso does not support OCR for scanned PDFs, DRM-protected EPUBs, or fixed-layout EPUBs.
+The app does not include OCR for scanned PDFs or support DRM-protected or fixed-layout EPUBs.
