@@ -27,6 +27,18 @@ def sample_pdf(lines):
     return out.getvalue()
 
 class TestBooks(unittest.TestCase):
+    def test_mislabeled_packages_do_not_import_as_books(self):
+        from zipfile import ZipFile
+        for inner in ("word/document.xml", "AndroidManifest.xml"):
+            packaged = BytesIO()
+            with ZipFile(packaged, "w") as archive:
+                archive.writestr(inner, "<notabook/>")
+            library = Library()
+            for suffix in ("pdf", "epub"):
+                with self.assertRaises(ValueError):
+                    library.add(f"mislabeled.{suffix}", packaged.getvalue())
+            self.assertFalse(library.books)
+
     def test_extract_body_and_repeated_page_edges(self):
         data = sample_pdf([["Cabecera", "Primera pregunta.", "1"], ["Cabecera","Ultima respuesta.","2"]])
         self.assertEqual(pdf_text(data),"Primera pregunta.\n\nUltima respuesta.")

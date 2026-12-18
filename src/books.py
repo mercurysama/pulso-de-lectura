@@ -8,6 +8,8 @@ import re
 from epub_reader import extract_epub
 
 def extract_pdf(data):
+    if b"%PDF-" not in data[:1024]:
+        raise ValueError("El archivo no es un PDF válido.")
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data))
     if reader.is_encrypted and not reader.decrypt(""):
@@ -48,7 +50,8 @@ class Library:
 
     def add(self, name, data):
         key = sha256(data).hexdigest()
-        epub = data.startswith(b"PK") or Path(name).suffix.lower() == ".epub"
+        suffix = Path(name).suffix.lower()
+        epub = suffix == ".epub" or (not suffix and data.startswith(b"PK"))
         if key not in self.books and epub:
             title, text, chapters = extract_epub(data)
             self.books[key] = {"title": title or Path(name).stem, "text": text,

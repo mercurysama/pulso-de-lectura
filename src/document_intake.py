@@ -1,6 +1,7 @@
 """Coordinate document selection and ingestion without depending on the UI toolkit."""
 import asyncio
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from android_inbox import MAX_BYTES
 
@@ -12,6 +13,17 @@ def has_pending_document(storage):
     return bool(storage and any(
         packet.is_dir() for packet in (Path(storage) / "android_pdf_inbox").glob("ready-*")
     ))
+
+
+def request_android_document_picker(storage):
+    """Publish an atomic request for the foreground Android activity."""
+    root = Path(storage)
+    with NamedTemporaryFile(dir=root, prefix=".pulso-pick-", delete=False) as request:
+        temp = Path(request.name)
+    try:
+        temp.replace(root / ".pulso-pick-book")
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 class DocumentIntake:
@@ -27,6 +39,8 @@ class DocumentIntake:
         try:
             if len(data) > MAX_BYTES:
                 raise ValueError(TOO_LARGE)
+            if Path(name).suffix.lower() not in ("", ".pdf", ".epub"):
+                raise ValueError("Elige un archivo PDF o EPUB.")
             async with self._lock:
                 key = await asyncio.to_thread(self._add_book, name, data)
                 self._open_book(key)

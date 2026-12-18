@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
 
-from document_intake import DocumentIntake, MAX_BYTES, TOO_LARGE, has_pending_document
+from document_intake import DocumentIntake, MAX_BYTES, TOO_LARGE, has_pending_document, request_android_document_picker
 
 
 class IntakeTests(unittest.IsolatedAsyncioTestCase):
@@ -68,6 +68,18 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await intake.handle_document("bad.epub", b"malformed"))
         self.assertEqual(self.errors, [error])
         self.assertEqual(self.events, [])
+
+    async def test_rejects_other_extensions_before_parsing(self):
+        for name in ("archivo.docx", "app.APK"):
+            self.assertFalse(await self.intake.handle_document(name, b"PK"))
+        self.assertEqual(self.events, [])
+        self.assertEqual(len(self.errors), 2)
+
+    def test_native_picker_request_has_only_atomic_marker(self):
+        with tempfile.TemporaryDirectory() as d:
+            request_android_document_picker(d)
+            request_android_document_picker(d)
+            self.assertEqual(list(Path(d).iterdir()), [Path(d) / ".pulso-pick-book"])
 
     def test_pending_only_counts_ready_directories(self):
         self.assertFalse(has_pending_document(None))

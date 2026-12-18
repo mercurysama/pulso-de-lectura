@@ -10,7 +10,7 @@ from reader_prefs import Preferences, FONTS, THEMES
 from screen_pace import ScreenPace
 from pomodoro import Pomodoro, request_alarm
 from locked_reading import accept_result, arm
-from document_intake import DocumentIntake, has_pending_document
+from document_intake import DocumentIntake, has_pending_document, request_android_document_picker
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
                          end_panel, settings_dialog, stats_rows, tomato_hit, update_end_panel)
@@ -519,6 +519,15 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     intake = DocumentIntake(library.add, open_book, report_error)
 
     async def import_pdf(_):
+        if getattr(page,"platform",None) == ft.PagePlatform.ANDROID:
+            if not storage or pdf_consumer is None:
+                report_error("Android no pudo preparar el selector de libros.")
+                return
+            try:
+                request_android_document_picker(storage)
+            except OSError as exc:
+                report_error(exc)
+            return
         await intake.from_picker(lambda: picker.pick_files(
             dialog_title="Elegir libro", file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=["pdf","epub"], with_data=True))
