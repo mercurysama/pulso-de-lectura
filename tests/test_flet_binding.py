@@ -116,7 +116,7 @@ class FletBindingTest(unittest.TestCase):
         dot = self.mask.shapes[-1]
         self.assertEqual((dot.x,dot.y),(100,200+POINT_OFFSET))
         self.gesture.on_pan_end(None)
-        self.assertEqual((self.mask.shapes[-1].x,self.mask.shapes[-1].y),(dot.x,dot.y))
+        self.assertEqual((self.mask.shapes[-1].x,self.mask.shapes[-1].y),(self.page.width/2,dot.y))
         self.gesture.on_pan_update(at(750,650))
         self.assertEqual(self.mask.shapes[-1].x,self.page.width-POINT_RADIUS)
         self.assertEqual(self.mask.shapes[-1].y,self.page.height-POINT_RADIUS)

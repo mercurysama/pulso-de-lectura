@@ -284,6 +284,9 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         state["margin_feedback"] = False
         line_count = len(state["pages"][state["index"]])
         if not state["menu"] and not state["finished"] and was_dragging:
+            if state["point"] is not None:
+                _, y = state["point"]
+                state["point"] = state["width"]/2, y
             observe_line(None,0)
             update_hud()
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
@@ -302,6 +305,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 complete_screen()
                 state["index"] += 1
                 start_page()
+            else:
+                paint_mask()
             persist()
 
     taps = TapSequence()

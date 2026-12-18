@@ -655,7 +655,11 @@ class LockedReadingActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP -> if (dragging) {
                     if (event.y >= bottom() && book.index < book.pages.lastIndex) movePage(1, haptic = !pageCue)
-                    else remember(book)
+                    else {
+                        pointerX = width / 2f
+                        remember(book)
+                        invalidate()
+                    }
                     dragging = false
                 }
                 MotionEvent.ACTION_CANCEL -> if (dragging) {
