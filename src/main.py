@@ -6,19 +6,23 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 from books import Library, Reading, words
+from android_reader_gestures import AndroidReaderGestures, request_orientation
 from catalog_view import catalog_panel
 from reader_prefs import Preferences, FONTS, THEMES
 from screen_pace import ScreenPace
-from pomodoro import Pomodoro, request_alarm, request_schedule, timer_clock
+from reading_goals import add_words
+from reading_goals_view import show_goals
+from pomodoro import (Pomodoro, delivery_ack, locked_snapshot, request_alarm,
+                      request_schedule, restore_locked, timer_clock)
 from locked_reading import accept_result, arm
 from document_intake import DocumentIntake, has_pending_document, request_android_document_picker
-from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
+from reader_interactions import SessionClock, SessionSummary, TAP_WINDOW, TapSequence
 from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
                          end_panel, guide_anchors, guide_hit, settings_dialog, stats_rows, tomato_hit, update_end_panel)
 import flet as ft
 import flet.canvas as cv
 from reader import (ROW, TOP, FINGER, MARGIN,
-                    SAMPLE, paginate, next_page, aperture, focus_clearance, in_back_gesture_edge, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor, resolve_chapter)
+                    SAMPLE, paginate, next_page, aperture, focus_clearance, in_back_gesture_edge, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor, resolve_chapter, text_units)
 
 BG = "#101820"
 INK = "#EDF4F6"
@@ -44,6 +48,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     state.update(prefs.values, row=ROW)
     record = {"title":"Texto de prueba", "text":SAMPLE}
     meter = Reading(record)
+    current_book_key = None
     state.update(catalog=False, finished=False, reached_last=False, margin_feedback=False)
     sheet = cv.Canvas(expand=True, shapes=[])
     shade = cv.Canvas(expand=True, shapes=[])
@@ -52,15 +57,20 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         ft.TransparentPointer(expand=True, content=shade),
     ])
 
-    footer, final_note, end_position = end_panel(state["margin"], BG, lambda _: show_catalog())
+    footer, final_note, end_position = end_panel(state["margin"], BG, lambda _: detach_reader())
     hud = cv.Canvas(expand=True, shapes=[])
     layer.controls.extend([ft.TransparentPointer(expand=True, content=hud), footer])
     session = SessionClock()
     screen_pace = ScreenPace()
+    summary = SessionSummary()
+    session_words, session_seconds = meter.words, meter.seconds
+    screen_words = meter.words
     screen_contact = False
 
-    def complete_screen():
+    def complete_screen(reached_last=False):
         lines = state["pages"][state["index"]]
+        summary.complete(line_anchor(state["pages"], state["index"], 0),
+                         reached_last=reached_last, measured_words=meter.words - screen_words)
         screen_pace.complete(lines, words, monotonic())
 
     pomodoro = Pomodoro()
@@ -70,7 +80,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     cue_generation = 0
     foreground = True
     locked_session = None
+    locked_pomodoro_owned = False
+    resume_locked_pomodoro = False
+    pomodoro_has_book_context = False
     state["android"] = getattr(page,"platform",None) == ft.PagePlatform.ANDROID
+
+    reader_gestures = AndroidReaderGestures(storage if state["android"] else None)
 
     def rest_active():
         return state["pomodoro"] and pomodoro.resting
@@ -81,6 +96,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
 
     def sync_pomodoro_alarm(active):
         nonlocal native_schedule
+        if locked_pomodoro_owned or (active and pomodoro.waiting):
+            return False
         wanted = ()
         if active and not pomodoro.paused:
             wanted = (f"{pomodoro_run}-{pomodoro.revision}",
@@ -101,11 +118,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         sync_pomodoro_alarm(False)
 
     def sync_session():
-        nonlocal screen_contact
+        nonlocal screen_contact, screen_words
         running = foreground and not (rest_active() or state["catalog"] or state["menu"] or state["finished"])
         now = monotonic()
+        reader_gestures.set_enabled(foreground and not (state["catalog"] or state["menu"] or state["finished"]))
         session.sync(running, now)
         visible = state["pages"][state["index"]] if state["pages"] else None
+        if visible is not screen_pace.page:
+            screen_words = meter.words
+            state["layout_page_anchor"] = line_anchor(state["pages"], state["index"], 0)
+            state["layout_prev_rows"] = sum(map(len, state["pages"][:state["index"]]))
         if not running:
             screen_contact = False
             meter.observe(None, 0, now)
@@ -123,15 +145,22 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def update_hud():
         sync_session()
         active = state["pomodoro"] and not (state["catalog"] or state["finished"])
-        native_cue = sync_pomodoro_alarm(active)
+        sync_pomodoro_alarm(active)
         if not state["catalog"]:
             seconds = session.seconds(monotonic())
             timer = None
             if active:
                 already_waiting = pomodoro.waiting
                 fill, resting = pomodoro.progress(timer_clock(), *pomodoro_settings())
-                if pomodoro.waiting and not already_waiting and not native_cue and haptic is not None:
-                    page.run_task(pomodoro_tick, cue_generation)
+                if pomodoro.waiting and not already_waiting and haptic is not None:
+                    if state["android"]:
+                        token = f"{pomodoro_run}-{pomodoro.revision}"
+                        # A written request is not proof that Android played the cue.
+                        request_schedule(storage, token, timer_clock(), pomodoro.cue(state["focus_blocks"]),
+                                         state["pomodoro_sound"] != "Sin sonido", fire=True)
+                        page.run_task(wait_for_pomodoro_feedback, cue_generation, pomodoro.revision, token)
+                    else:
+                        page.run_task(pomodoro_tick, cue_generation)
                 timer = fill, resting, pomodoro.paused, pomodoro.waiting
             draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer,
                      screen=screen_pace.last)
@@ -142,12 +171,26 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 update_hud()
             await asyncio.sleep(1)
 
+    async def refresh_reader_gestures():
+        while True:
+            if reader_gestures.take_catalog() and foreground and not (
+                    state["catalog"] or state["menu"] or state["finished"]):
+                invalidate_taps()
+                detach_reader()
+            await asyncio.sleep(.12)
+
     def on_app_state(e):
-        nonlocal foreground, locked_session
+        nonlocal foreground, locked_session, locked_pomodoro_owned, resume_locked_pomodoro
         foreground = e.state == ft.AppLifecycleState.RESUME
         if foreground and storage and locked_session is not None:
-            if accept_result(storage, locked_session, library.books):
+            def resume_phase(phase):
+                nonlocal resume_locked_pomodoro
+                resume_locked_pomodoro = state["pomodoro"] and restore_locked(
+                    pomodoro, phase, pomodoro_run, timer_clock(), state["focus_blocks"])
+            if accept_result(storage, locked_session, library.books, on_pomodoro=resume_phase):
                 library.save()
+            locked_pomodoro_owned = False
+            locked_session = None
         update_hud()
 
 
@@ -166,10 +209,21 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def current_anchor():
         return line_anchor(state["pages"],state["index"],line_index(state["finger"]))
 
-    def observe_line(row, tokens):
+    def observe_line(row, tokens, *, completed_guide=False):
         now = monotonic()
         if not rest_active():
+            before = meter.words
+            previous = meter.current
             meter.observe(row, tokens, now)
+            delta = meter.words - before
+            if current_book_key and delta > 0 and previous and (screen_contact or completed_guide):
+                previous_row = previous[0] - state.get("layout_prev_rows", 0)
+                visible_lines = state["pages"][state["index"]]
+                if 0 <= previous_row < len(visible_lines):
+                    first = state.get("layout_page_anchor", 0) + sum(
+                        text_units(line) for line in visible_lines[:previous_row])
+                    last = first + text_units(visible_lines[previous_row])
+                    add_words(record, delta, span=(first, last))
 
     def track(y):
         if in_control_margin(y,state["height"],state["margin"]):
@@ -238,9 +292,15 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         except Exception:
             pass
 
-    async def pomodoro_tick(generation):
+    async def wait_for_pomodoro_feedback(generation, revision, token):
+        await asyncio.sleep(.65)
+        if (foreground and generation == cue_generation and revision == pomodoro.revision
+                and pomodoro.waiting and delivery_ack(storage, token).get("vibration_started") is not True):
+            await pomodoro_tick(generation, revision)
+
+    async def pomodoro_tick(generation, revision=None):
         for _ in range(6):
-            if generation != cue_generation:
+            if generation != cue_generation or (revision is not None and revision != pomodoro.revision):
                 return
             await next_page_tick()
             await asyncio.sleep(1)
@@ -317,6 +377,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         redraw()
 
     def pan_end(_):
+        completed_guide = screen_contact
         end_screen_contact()
         state.pop("pan_previous",None)
         state.pop("pan_from_guide",None)
@@ -334,12 +395,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 _, y = state["point"]
                 state["point"] = state["width"]/2, y
             state["active_guide"] = None
-            observe_line(None,0)
+            observe_line(None,0,completed_guide=completed_guide)
             update_hud()
             at_margin = in_control_margin(state["finger"], state["height"], state["margin"])
             if state["index"]+1 == len(state["pages"]) and line_count and reached_last and (at_margin or line_index(state["finger"]) == line_count-1):
                 state["finger"] = last_line_finger_y(line_count,state["row"],state["snap"])
-                complete_screen()
+                complete_screen(reached_last=completed_guide)
                 state["finished"] = True
                 silence_pomodoro()
                 sync_session()
@@ -350,7 +411,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                 paint_mask()
                 update_footer()
             elif at_margin and state["index"]+1 < len(state["pages"]):
-                complete_screen()
+                complete_screen(reached_last=reached_last and completed_guide)
                 state["index"] += 1
                 start_page()
             else:
@@ -543,7 +604,11 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         if old_line is not None:
             state["finger"] = last_line_finger_y(old_line+1,state["row"],state["snap"])
             state["point"] = None
-        if reflow:
+        if key == "orientation" and state["android"]:
+            if not state["catalog"]:
+                persist()
+            request_orientation(storage)
+        elif reflow:
             meter.current = None
             size(state["width"],state["height"])
             persist()
@@ -557,10 +622,18 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                    "pomodoro_sound"}:
             update_hud()
 
-    async def exit_app(_):
+    def detach_reader(to="catalog"):
         if not state["catalog"]:
-            persist()
-        close_menu()
+            invalidate_taps()
+            pan_cancel(None)
+            if ("seen" in record or meter.seen or meter.words != record.get("words", 0)
+                    or meter.seconds != record.get("seconds", 0)
+                    or current_anchor() != record.get("anchor", 0)):
+                persist()
+        if to == "catalog":
+            show_catalog()
+
+    async def finish_app():
         silence_pomodoro()
         if getattr(page,"platform",None) == ft.PagePlatform.ANDROID and storage:
             from tempfile import NamedTemporaryFile
@@ -577,6 +650,34 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         else:
             await page.window.close()
 
+    async def exit_app(_):
+        detach_reader("app")
+        used_words = meter.words - session_words
+        used_seconds = meter.seconds - session_seconds
+        close_menu()
+        if state["catalog"] or not state["exit_summary"]:
+            await finish_app()
+            return
+        state["menu"] = True
+        sync_session()
+
+        def cancel(_):
+            close_menu()
+
+        async def leave(_):
+            page.pop_dialog()
+            await finish_app()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Resumen de esta sesión"), on_dismiss=dismissed,
+            content=ft.Column(tight=True, scroll=ft.ScrollMode.AUTO, controls=[
+                ft.Row(wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                       controls=[ft.Text(label), ft.Text(value)])
+                for label, value in summary.rows(used_words, used_seconds)
+            ]),
+            actions=[ft.TextButton("Seguir leyendo", on_click=cancel), ft.TextButton("Salir", on_click=leave)],
+        ))
+
     def preview_pomodoro_sound(cue):
         if not request_alarm(storage,cue):
             page.show_dialog(ft.SnackBar(ft.Text("No se pudo solicitar el sonido.")))
@@ -591,12 +692,21 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             state, set_pref=set_pref, bookmark_controls=bookmark_controls, page_slider=page_slider,
             chapter_controls=chapter_controls, open_source=open_source,
             dismissed=dismissed, close_menu=close_menu,
-            show_catalog=lambda _: (close_menu(),show_catalog()), exit_app=exit_app,
+            show_catalog=lambda _: (close_menu(),detach_reader()), exit_app=exit_app,
             preview_alarm=preview_pomodoro_sound if state.get("android") else None,
         ))
 
     picker = ft.FilePicker()
     source_launcher = ft.UrlLauncher()
+    achievement_share = ft.Share()
+
+    async def share_achievement(message):
+        await achievement_share.share_text(message, title="Pulso de Lectura")
+
+    def open_achievements(_):
+        title = record.get("title", "") if current_book_key else ""
+        show_goals(page, library.books.values(), title,
+                   share_achievement if state["android"] else None)
 
     async def open_source(url):
         try:
@@ -609,18 +719,25 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     safe = ft.SafeArea(expand=True, content=gesture)
 
     def open_book(key=None, remember=True):
-        nonlocal record, meter
+        nonlocal record, meter, session_words, session_seconds, current_book_key
+        nonlocal resume_locked_pomodoro, pomodoro_has_book_context
         end_screen_contact()
         invalidate_taps()
         if key and remember:
             library.mark_opened(key)
+        current_book_key = key
         record = library.books[key] if key else {"title":"Texto de prueba","text":SAMPLE}
         meter = Reading(record)
         state.update(catalog=False, pages=[], index=0, finished=False)
         session.reset()
+        summary.reset()
+        session_words, session_seconds = meter.words, meter.seconds
         screen_pace.reset()
         silence_pomodoro()
-        pomodoro.reset(timer_clock())
+        if not resume_locked_pomodoro:
+            pomodoro.reset(timer_clock())
+        resume_locked_pomodoro = False
+        pomodoro_has_book_context = True
         size(state["width"],state["height"],update=False)
         if isinstance(record.get("anchor"),int):
             state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))
@@ -668,14 +785,21 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         notice = ft.Text("Elige de uno a cinco libros. Su contenido quedará visible sin PIN.", size=12)
 
         def begin(_):
-            nonlocal locked_session
+            nonlocal locked_session, locked_pomodoro_owned, pomodoro_has_book_context
             selected = [key for key, _, check in options if check.value]
             try:
                 width = page.width or 360
                 height = page.height or 640
                 settings = {**state, "cell_factor": FONTS[state["font"]][1], "theme": THEMES[state["theme"]]}
+                phase = None
+                if state["pomodoro"]:
+                    if not (pomodoro_has_book_context or resume_locked_pomodoro):
+                        pomodoro.reset(timer_clock())
+                    phase = locked_snapshot(pomodoro, pomodoro_run, pomodoro_settings(),
+                                            state["pomodoro_sound"] != "Sin sonido")
                 locked_session = arm(storage, library.books, selected,
-                                     width=width, height=height, settings=settings)
+                                     width=width, height=height, settings=settings, pomodoro=phase)
+                locked_pomodoro_owned = phase is not None
             except (OSError, ValueError) as error:
                 notice.value = str(error) if isinstance(error, ValueError) else "No se pudo preparar la sesión."
                 if notice.parent is not None:
@@ -718,6 +842,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
                     *([ft.IconButton(icon=ft.Icons.LOCK_OUTLINE, tooltip="Modo Cacomixtle",
                                      on_click=open_locked_picker)]
                       if state["android"] and state["locked_reading"] else []),
+                    ft.IconButton(icon=ft.Icons.EMOJI_EVENTS_OUTLINED, tooltip="Logros",on_click=open_achievements),
                     ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Ajustes de lectura",on_click=double_tap),
                 ]),
                 catalog_panel(library.ordered_items(), open_book, stats_rows, library.save,
@@ -735,7 +860,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     size(page.width or 360, page.height or 640, update=False)
     redraw()
     if start_in_catalog:
-        page.services.extend([picker,haptic,source_launcher])
+        page.services.extend([picker,haptic,source_launcher,achievement_share])
     page.add(safe)
     if start_in_catalog:
         has_pending_book = bool(pdf_consumer and has_pending_document(storage))
@@ -750,6 +875,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     if isinstance(page, ft.Page):
         page.on_app_lifecycle_state_change = on_app_state
         page.run_task(refresh_hud)
+        if reader_gestures.root is not None:
+            page.run_task(refresh_reader_gestures)
     if pdf_consumer is not None:
         page.run_task(pdf_consumer, intake.handle_document, report_error)
 

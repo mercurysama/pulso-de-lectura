@@ -16,11 +16,12 @@ FONTS = {
 }
 MARKERS = {"Rojo":"#FF5353", "Cian":"#49E5E5", "Azul":"#75A9FF", "Ámbar":"#FFBF57"}
 GUIDE_POINTS = {"Uno": 1, "Dos": 2}
+ORIENTATIONS = ("Vertical", "Horizontal")
 TEXT_ALIGNMENTS = ("Izquierda", "Centrado", "Derecha")
 POMODORO_SOUNDS = ("Sin sonido", "Activado")
 DEFAULTS = dict(snap=True,marker="Rojo",guide_points="Uno",margin=32,opacity=90,theme="Oscuro",
                 font="Monoespaciada",text_align="Centrado",font_size=17,padding=20,reopen_last=True,
-                locked_reading=False,pomodoro=False,focus_minutes=25,break_minutes=5,
+                locked_reading=False,orientation="Vertical",exit_summary=False,pomodoro=False,focus_minutes=25,break_minutes=5,
                 focus_blocks=4,long_break_minutes=15,pomodoro_sound="Sin sonido")
 
 def validate(raw):
@@ -32,7 +33,7 @@ def validate(raw):
                          "font_size":range(12,33),"padding":range(8,37),"pomodoro":(True,False),"locked_reading":(True,False),
                          "focus_minutes":range(1,61),"break_minutes":range(1,31),
                          "focus_blocks":range(2,9),"long_break_minutes":range(1,61),
-                         "pomodoro_sound":POMODORO_SOUNDS}.items():
+                         "pomodoro_sound":POMODORO_SOUNDS,"orientation":ORIENTATIONS,"exit_summary":(True,False)}.items():
         value = raw.get(key)
         if type(value) is type(result[key]) and value in allowed:
             result[key] = value

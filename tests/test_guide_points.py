@@ -9,7 +9,7 @@ import flet.canvas as cv
 from reader_prefs import Preferences
 from reader_view import guide_anchors
 import test_flet_binding as binding_tools
-from test_flet_binding import settings_tabs, at
+from test_flet_binding import tab_controls, settings_tabs, at
 
 
 class GuidePointsTest(unittest.TestCase):
@@ -37,8 +37,7 @@ class GuidePointsTest(unittest.TestCase):
 
         def set_mode(mode):
             gesture.on_double_tap(None)
-            tab = settings_tabs(binding.page.dialog).content.controls[1].controls[0]
-            setting = next(c for c in tab.content.controls
+            setting = next(c for c in tab_controls(binding.page.dialog, "Texto", "Máscara")
                            if isinstance(c, ft.Dropdown) and c.label == "Puntos de guía")
             setting.value = mode
             setting.on_select(SimpleNamespace(control=setting))

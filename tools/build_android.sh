@@ -5,8 +5,8 @@ bundle_id=com.mercury.lector_guia_bloque_0
 extra=()
 if [[ "${1:-}" == --debug ]]; then
   shift
-  bundle_id=com.mercury.pulso_lectura_debug
-  extra=(--product "Pulso de Lectura (Pruebas)" --output build/apk-debug --flutter-build-args=--debug)
+  bundle_id="${PULSO_DEBUG_BUNDLE_ID:-com.mercury.pulso_lectura_debug}"
+  extra=(--product "${PULSO_DEBUG_PRODUCT:-Pulso de Lectura (Pruebas)}" --output build/apk-debug --flutter-build-args=--debug)
 fi
 python tools/android_template.py "$@"
 digest="$(sha256sum build/pulso-flet-template.zip | cut -c1-16)"

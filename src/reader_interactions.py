@@ -73,3 +73,26 @@ class SessionClock:
 
     def seconds(self, now):
         return int(self.elapsed + (now - self.started if self.started is not None else 0))
+
+
+@dataclass
+class SessionSummary:
+    """Count completed screens with evidence, not navigation or idle time."""
+
+    screens: set[int] = field(default_factory=set)
+
+    def reset(self):
+        self.screens.clear()
+
+    def complete(self, anchor, *, reached_last, measured_words):
+        if reached_last and measured_words > 0:
+            self.screens.add(anchor)
+
+    def rows(self, measured_words, elapsed):
+        total = max(0, int(elapsed))
+        minutes, seconds = divmod(total, 60)
+        rate = str(round(measured_words * 60 / elapsed)) if elapsed > 0 and measured_words else "Sin datos"
+        return (("Pantallas leídas", str(len(self.screens))),
+                ("Palabras medidas", str(measured_words)),
+                ("Tiempo activo", f"{minutes} min {seconds:02d} s"),
+                ("Palabras por minuto", rate))

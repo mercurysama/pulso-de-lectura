@@ -11,7 +11,7 @@ import flet as ft
 from locked_reading import REQUEST, RESULT, accept_result, arm
 from main import main
 from reader_prefs import DEFAULTS
-from test_flet_binding import PageFake, settings_tabs
+from test_flet_binding import tab_controls, PageFake, settings_tabs
 
 
 SETTINGS = dict(DEFAULTS, row=32, cell_factor=.62, theme=("#101820","#EDF4F6"))
@@ -51,10 +51,10 @@ class LockedReadingTest(unittest.TestCase):
                 main(page)
                 def header():
                     return page.root.content.controls[0].content.controls[0].controls
-                self.assertEqual(len(header()),2)
+                self.assertNotIn("Modo Cacomixtle", [getattr(c, "tooltip", None) for c in header()])
                 header()[-1].on_click(None)
                 tabs = settings_tabs(page.dialog).content.controls[1]
-                row = tabs.controls[5].content.controls[2]
+                row = next(c for c in tab_controls(page.dialog, "Inicio") if isinstance(c, ft.Row) and c.controls[0].tooltip == "Modo Cacomixtle")
                 toggle, title = row.controls
                 self.assertEqual(title.value,"Modo Cacomixtle")
                 self.assertTrue(title.expand)

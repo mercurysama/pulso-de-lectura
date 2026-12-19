@@ -13,7 +13,7 @@ MAX_BOOKS = 5
 MAX_BYTES = 8 * 1024 * 1024
 
 
-def arm(directory, books, selected, *, width, height, settings):
+def arm(directory, books, selected, *, width, height, settings, pomodoro=None):
     keys = tuple(dict.fromkeys(selected))
     if not 1 <= len(keys) <= MAX_BOOKS or any(key not in books for key in keys):
         raise ValueError("Elige de uno a cinco libros de tu biblioteca.")
@@ -27,13 +27,16 @@ def arm(directory, books, selected, *, width, height, settings):
                          padding=settings["padding"], cell_factor=settings["cell_factor"])
         index, line = resolve_anchor(pages, max(0, item.get("anchor", 0) or 0))
         output.append(dict(id=key, title=item["title"], pages=pages, index=index, line=line))
-    payload = json.dumps(dict(token=token, books=output, theme=settings["theme"],
+    payload = dict(token=token, books=output, theme=settings["theme"],
                               font_size=settings["font_size"], font=settings["font"],
                               text_align=settings["text_align"],
                               mask_opacity=settings["opacity"], marker=MARKERS[settings["marker"]],
                               guide_points=GUIDE_POINTS.get(settings.get("guide_points"), 1),
                               snap=settings["snap"], margin=settings["margin"],
-                              padding=settings["padding"], row_height=settings["row"]), ensure_ascii=False).encode("utf-8")
+                              padding=settings["padding"], row_height=settings["row"])
+    if pomodoro is not None:
+        payload["pomodoro"] = pomodoro
+    payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ValueError("Los libros elegidos son muy grandes para esta prueba. Elige menos.")
     staging = None
@@ -48,7 +51,7 @@ def arm(directory, books, selected, *, width, height, settings):
     return token, frozenset(keys)
 
 
-def accept_result(directory, session, books):
+def accept_result(directory, session, books, *, on_pomodoro=None):
     """Apply position only to previously approved local book IDs."""
     path = Path(directory) / RESULT
     try:
@@ -59,6 +62,8 @@ def accept_result(directory, session, books):
         if document["token"] != token or not isinstance(document["positions"], dict):
             return False
         changed = False
+        if on_pomodoro is not None and isinstance(document.get("pomodoro"), dict):
+            on_pomodoro(document["pomodoro"])
         for key, anchor in document["positions"].items():
             if key in keys and key in books and type(anchor) is int and 0 <= anchor <= len(books[key]["text"]):
                 record = books[key]

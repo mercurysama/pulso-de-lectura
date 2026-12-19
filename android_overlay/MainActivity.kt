@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.Context
 import android.content.ActivityNotFoundException
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -49,6 +51,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val PICK_BOOK_MARKER = ".pulso-pick-book"
         private const val PICK_BOOK_REQUEST = 0x5042
         private const val EXIT_MARKER = ".pulso-exit"
+        private const val ORIENTATION_MARKER = ".pulso-orientation"
         private val executor = ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4)
         )
@@ -57,9 +60,67 @@ class MainActivity : FlutterFragmentActivity() {
     private var exitObserver: FileObserver? = null
     private var pickerInFlight = false
     private var pomodoroObserver: FileObserver? = null
+    private var pomodoroDrain: (() -> Unit)? = null
+    private val pomodoroSweepHandler = Handler(Looper.getMainLooper())
+    private val pomodoroSweep = object : Runnable {
+        override fun run() {
+            pomodoroDrain?.invoke()
+            PomodoroFeedback.deliverIfDue(applicationContext)
+            pomodoroSweepHandler.postDelayed(this, 250)
+        }
+    }
+    private var consumingCatalogGesture = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) consumingCatalogGesture = false
+        if (consumingCatalogGesture) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                consumingCatalogGesture = false
+            return true
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 3 &&
+            (0 until event.pointerCount).all { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER } &&
+            requestCatalogGesture()
+        ) {
+            consumingCatalogGesture = true
+            val cancel = MotionEvent.obtain(event)
+            try {
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+            } finally { cancel.recycle() }
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun requestCatalogGesture(): Boolean {
+        val directory = File(filesDir, "data")
+        val enabled = File(directory, ".pulso-reader-gestures")
+        val temp = File(directory, ".pulso-reader-catalog.tmp")
+        return try {
+            val token = enabled.readText()
+            if (token.length != 32) return false
+            temp.writeText(token)
+            temp.renameTo(File(directory, ".pulso-reader-catalog"))
+        } catch (_: IOException) { false } finally { temp.delete() }
+    }
+
+    private fun applyReaderOrientation() {
+        val prefs = File(filesDir, "data/reader-settings.json")
+        val horizontal = runCatching {
+            prefs.length() in 1L..8192L &&
+                JSONObject(prefs.readText()).optString("orientation") == "Horizontal"
+        }.getOrDefault(false)
+        val mode = if (horizontal) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (requestedOrientation != mode) requestedOrientation = mode
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        File(filesDir, "data/.pulso-reader-gestures").delete()
         super.onCreate(savedInstanceState)
+        applyReaderOrientation()
         pickerInFlight = savedInstanceState?.getBoolean("pulsoBookPicker") ?: false
         enterImmersiveMode()
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -72,12 +133,17 @@ class MainActivity : FlutterFragmentActivity() {
         super.onPostResume()
         enterImmersiveMode()
         startWatchingForExit()
+        applyReaderOrientation()
         PomodoroFeedback.refreshHandler(applicationContext)
+        pomodoroSweepHandler.removeCallbacks(pomodoroSweep)
+        pomodoroSweepHandler.post(pomodoroSweep)
     }
 
     override fun onPause() {
+        pomodoroSweepHandler.removeCallbacks(pomodoroSweep)
         exitObserver?.stopWatching()
         exitObserver = null
+        File(filesDir, "data/.pulso-reader-gestures").delete()
         super.onPause()
     }
 
@@ -87,7 +153,7 @@ class MainActivity : FlutterFragmentActivity() {
         // Same app-private directory as FLET_APP_STORAGE_DATA.
         val root = File(filesDir, "data")
         if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) return
-        val markers = setOf(EXIT_MARKER, LOCK_MARKER, PICK_BOOK_MARKER)
+        val markers = setOf(EXIT_MARKER, LOCK_MARKER, PICK_BOOK_MARKER, ORIENTATION_MARKER)
         markers.forEach { File(root, it).delete() }
         exitObserver = object : FileObserver(root.absolutePath, FileObserver.MOVED_TO) {
             override fun onEvent(event: Int, path: String?) {
@@ -103,6 +169,7 @@ class MainActivity : FlutterFragmentActivity() {
                     when (path) {
                         PICK_BOOK_MARKER -> launchBookPicker()
                         EXIT_MARKER -> finish()
+                        ORIENTATION_MARKER -> applyReaderOrientation()
                     }
                 }
             }
@@ -138,10 +205,19 @@ class MainActivity : FlutterFragmentActivity() {
                 runOnUiThread { runCatching { consume(path) } }
             }
         }.also { it.startWatching() }
-        markers.forEach { runCatching { consume(it) } }
+        pomodoroDrain = {
+            markers.forEach { path ->
+                runCatching { consume(path) }.onFailure {
+                    android.util.Log.w("PulsoPomodoro", "Cue request failed", it)
+                }
+            }
+        }
+        pomodoroDrain?.invoke()
     }
 
     override fun onDestroy() {
+        pomodoroSweepHandler.removeCallbacks(pomodoroSweep)
+        pomodoroDrain = null
         pomodoroObserver?.stopWatching()
         pomodoroObserver = null
         super.onDestroy()
@@ -328,6 +404,63 @@ class MainActivity : FlutterFragmentActivity() {
 
 // Separate, non-exported window. Only the explicit allowlist can get here,
 // and no file picker, library, links, settings or unlock requests exist here.
+/** Same elapsed-realtime Pomodoro, transferred to the restricted reader. */
+private class LockedPomodoro(data: JSONObject) {
+    private val run = data.getString("run").also { require(it.matches(Regex("[a-f0-9]{32}"))) }
+    private var revision = data.getInt("revision").also { require(it in 0..1000000) }
+    private var origin = data.getLong("origin_ms").also { require(it in 0L..SystemClock.elapsedRealtime()) }
+    private var pausedAt = if (data.isNull("paused_at_ms")) null
+        else data.getLong("paused_at_ms").also { require(it in origin..SystemClock.elapsedRealtime()) }
+    var resting = data.getBoolean("resting")
+        private set
+    private var inheritedWaiting = data.optBoolean("waiting")
+    private val blocks = data.getInt("focus_blocks").coerceIn(2,8)
+    private var completed = data.getInt("completed_blocks").coerceIn(0,blocks)
+    private val focus = data.getInt("focus_minutes").coerceIn(1,60)
+    private val short = data.getInt("break_minutes").coerceIn(1,30)
+    private val long = data.getInt("long_break_minutes").coerceIn(1,60)
+    private val sound = data.getBoolean("sound")
+    private val duration get() = 60_000L * (if (!resting) focus else if (completed >= blocks) long else short)
+    private val deadline get() = origin + duration
+    val paused get() = pausedAt != null
+
+    fun due(now: Long) = inheritedWaiting || (pausedAt ?: now) >= deadline
+    fun fill(now: Long): Float {
+        val portion = if (due(now)) 1f else ((pausedAt ?: now) - origin).toFloat().div(duration).coerceIn(0f,1f)
+        return if (resting) portion else 1f-portion
+    }
+
+    fun schedule(context: Context) {
+        if (inheritedWaiting) return
+        val payload = if (paused) JSONObject() else JSONObject()
+            .put("token", "$run-$revision").put("due", deadline)
+            .put("cue", if (!resting) "lectura" else if (completed >= blocks) "sesion" else "descanso")
+            .put("sound", sound)
+        PomodoroFeedback.handle(context, PomodoroFeedback.SCHEDULE, payload)
+    }
+
+    fun touch(now: Long) {
+        revision += 1
+        val before = pausedAt
+        when {
+            before != null -> { origin += (now-before).coerceAtLeast(0L); pausedAt = null }
+            due(now) -> {
+                if (resting && completed >= blocks) completed = 0
+                if (!resting) completed += 1
+                resting = !resting
+                inheritedWaiting = false
+                origin = now
+            }
+            else -> pausedAt = now
+        }
+    }
+
+    fun result() = JSONObject().put("run", run).put("revision", revision)
+        .put("origin_ms", origin).put("paused_at_ms", pausedAt ?: JSONObject.NULL)
+        .put("resting", resting).put("completed_blocks", completed)
+        .put("waiting", due(SystemClock.elapsedRealtime()) && !paused)
+}
+
 class LockedReadingActivity : Activity() {
     companion object {
         internal val pending = AtomicReference<String?>(null)
@@ -359,6 +492,8 @@ class LockedReadingActivity : Activity() {
     private var lockedDialog: AlertDialog? = null
     private var lastVisible: Boolean? = null
     private var lastPaintSecond = -1L
+    private var lockedPomodoro: LockedPomodoro? = null
+    private var pomodoroClaimed = false
     private var sessionMillis = 0L
     private var screenMillis = 0L
     private var screenContactSince: Long? = null
@@ -448,6 +583,7 @@ class LockedReadingActivity : Activity() {
 
     private fun loadRequest(raw: String): Boolean = try {
         val document = JSONObject(raw)
+        lockedPomodoro = document.optJSONObject("pomodoro")?.let { runCatching { LockedPomodoro(it) }.getOrNull() }
         token = document.getString("token")
         require(token.matches(Regex("[a-f0-9]{32}")))
         val allowed = document.getJSONArray("books")
@@ -536,8 +672,13 @@ class LockedReadingActivity : Activity() {
             return
         }
         if (locked) sawLocked = true
+        if (locked && !pomodoroClaimed && lockedPomodoro != null) {
+            pomodoroClaimed = true
+            lockedPomodoro?.schedule(applicationContext)
+        }
+        if (locked && pomodoroClaimed) PomodoroFeedback.deliverIfDue(applicationContext)
         val visible = locked && (hasWindowFocus() || lockedDialog?.isShowing == true)
-        readingActive(visible && lockedDialog?.isShowing != true)
+        readingActive(visible && lockedDialog?.isShowing != true && lockedPomodoro?.resting != true)
         if (visible != lastVisible) {
             lastVisible = visible
             reader.visibility = if (visible) View.VISIBLE else View.INVISIBLE
@@ -593,6 +734,7 @@ class LockedReadingActivity : Activity() {
         private var lastLineCueMillis = -1L
         private var validDrag = false
         private var guideTouch = false
+        private var tomatoTouch = false
         private var startY = 0f
         private var startRow = 0
         private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -608,6 +750,41 @@ class LockedReadingActivity : Activity() {
                 return true
             }
         })
+
+        private fun tomatoX() = width * .29f
+        private fun tomatoY() = bottom() + dp(12)
+        private fun tomatoHit(e: MotionEvent) = lockedPomodoro != null && pomodoroClaimed &&
+            e.y >= bottom() && kotlin.math.abs(e.y-tomatoY()) <= dp(13) &&
+            kotlin.math.abs(e.x-tomatoX()) <= dp(13)
+
+        private fun drawTomato(canvas: Canvas) {
+            val timer = lockedPomodoro ?: return
+            if (!pomodoroClaimed) return
+            val now = SystemClock.elapsedRealtime()
+            val x = tomatoX()
+            val y = tomatoY()
+            val bit = dp(1).coerceAtLeast(1).toFloat()
+            val rows = listOf(3 to 8, 2 to 10, 1 to 12, 0 to 14, 0 to 14, 0 to 14, 1 to 12, 2 to 10, 3 to 8)
+            val start = y - 4 * bit
+            val filled = timer.fill(now)
+            for ((index, row) in rows.withIndex()) {
+                val left = x + (row.first - 7) * bit
+                val top = start + index * bit
+                val right = left + row.second * bit
+                paint.color = 0xff6a4d4c.toInt()
+                canvas.drawRect(left, top, right, top + bit, paint)
+                val full = filled > 0 && index + 1 >= rows.size * (1 - filled)
+                paint.color = if (!full) 0xff281b1c.toInt()
+                    else if (timer.resting) 0xff8ac47b.toInt() else 0xfff07870.toInt()
+                canvas.drawRect(left + bit, top, right - bit, top + bit, paint)
+            }
+            paint.color = 0xff8ac47b.toInt()
+            canvas.drawRect(x - bit, start - 3 * bit, x + bit, start, paint)
+            if (timer.paused || timer.due(now)) {
+                paint.color = Color.WHITE
+                canvas.drawRect(x - bit, y - bit, x + bit, y + bit, paint)
+            }
+        }
 
         private fun top() = dp(28).toFloat()
         private fun bottom() = height - dp(margin).toFloat()
@@ -699,6 +876,7 @@ class LockedReadingActivity : Activity() {
             val available = width/2f - dp(45)
             if (w > available && available > 0) paint.textSize *= available/w
             canvas.drawText(pace,width-dp(10).toFloat(),y+dp(6),paint)
+            drawTomato(canvas)
         }
 
         override fun performClick(): Boolean = super.performClick()
@@ -710,6 +888,23 @@ class LockedReadingActivity : Activity() {
             if (!canRead()) {
                 screenContact(false)
                 return false
+            }
+            val action = event.actionMasked
+            if (tomatoTouch && action != MotionEvent.ACTION_DOWN) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    tomatoTouch = false
+                    if (action == MotionEvent.ACTION_UP && tomatoHit(event) && lockedDialog?.isShowing != true) {
+                        lockedPomodoro?.let {
+                            it.touch(SystemClock.elapsedRealtime())
+                            it.schedule(applicationContext)
+                        }
+                        readingActive(hasWindowFocus() && lockedPomodoro?.resting != true)
+                        savePositions()
+                        invalidate()
+                        performClick()
+                    }
+                }
+                return true
             }
             val book = books[selected]
             val lines = book.pages[book.index]
@@ -730,8 +925,13 @@ class LockedReadingActivity : Activity() {
                     val sideEdge = width > 2 * dp(32) && (event.x < dp(32) || event.x >= width - dp(32))
                     guideTouch = !sideEdge && lines.isNotEmpty() &&
                         lockedDialog?.isShowing != true && dx*dx+dy*dy <= dp(22)*dp(22)
+                    tomatoTouch = !guideTouch && tomatoHit(event) && lockedDialog?.isShowing != true
+                    if (tomatoTouch) {
+                        screenContact(false)
+                        return true
+                    }
                     validDrag = guideTouch || !isEdge(event)
-                    screenContact(guideTouch, book.row)
+                    screenContact(guideTouch && lockedPomodoro?.resting != true, book.row)
                 }
                 MotionEvent.ACTION_MOVE -> if (validDrag && lines.isNotEmpty() &&
                     (dragging || kotlin.math.abs(event.y - startY) >= dp(7))) {
@@ -803,19 +1003,22 @@ class LockedReadingActivity : Activity() {
     }
 
     private fun savePositions() {
-        if (touched.isEmpty()) return
+        if (touched.isEmpty() && !pomodoroClaimed) return
         val positions = JSONObject()
         books.filter { it.id in touched }.forEach { positions.put(it.id, anchor(it)) }
         val root = File(filesDir, "data")
         val temp = File(root, ".pulso-lock-result.tmp")
         try {
-            temp.writeText(JSONObject().put("token", token).put("positions", positions).toString(), Charsets.UTF_8)
+            val result = JSONObject().put("token", token).put("positions", positions)
+            if (pomodoroClaimed) lockedPomodoro?.let { result.put("pomodoro", it.result()) }
+            temp.writeText(result.toString(), Charsets.UTF_8)
             temp.renameTo(File(root, ".pulso-lock-result"))
         } catch (_: Exception) { } finally { temp.delete() }
     }
 
     private fun end() {
         savePositions()
+        if (pomodoroClaimed) PomodoroFeedback.suspendForHandoff(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(false)
         finish()
     }

@@ -4,7 +4,7 @@ import flet.canvas as cv
 
 from reader import Heading, TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
 from pulso_version import VERSION
-from reader_prefs import FONTS, GUIDE_POINTS, MARKERS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
+from reader_prefs import FONTS, GUIDE_POINTS, MARKERS, ORIENTATIONS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
 
 POINT_RADIUS = 9
 FOCUS_SLIDER_COLOR = "#F07870"
@@ -255,26 +255,34 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
 
         return ft.TextButton(label, on_click=open_in_browser)
 
-    tabs = ft.Tabs(length=9,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+    def section(title, *controls):
+        return ft.Container(bgcolor="#192229", border_radius=9, padding=10,
+                            content=ft.Column(spacing=8, controls=[
+                                ft.Text(title, size=15, weight=ft.FontWeight.W_600),
+                                *controls]))
+
+    tabs = ft.Tabs(length=8,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
         ft.TabBar(scrollable=True,label_padding=8,label_text_style=ft.TextStyle(size=12),
             unselected_label_text_style=ft.TextStyle(size=12),
-            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Capítulos","Temas","Texto","Inicio","Pomodoro","Fuentes","Acerca de")]),
+            tabs=[ft.Tab(label=name) for name in ("Texto","Marcadores","Capítulos","Temas","Inicio","Pomodoro","Fuentes","Acerca de")]),
         ft.TabBarView(expand=True,controls=[
-            body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
+            body(section("Texto", dropdown("Tipografía","font",FONTS,reflow=True),
+                 dropdown("Alineación","text_align",TEXT_ALIGNMENTS,redraw_text=True),
+                 ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
+                 ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True),
+                 *([dropdown("Orientación de pantalla","orientation",ORIENTATIONS)] if state.get("android") else [])),
+                 section("Máscara", ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                  dropdown("Color del punto","marker",MARKERS),
                  dropdown("Puntos de guía","guide_points",GUIDE_POINTS),
                  ft.Text("Altura del margen de control"),slider("margin",MIN_MARGIN,MAX_MARGIN,12,"dp",True),
-                 ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%")),
+                 ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%"))),
             body(*bookmark_controls()),
             body(*chapter_controls()),
             body(dropdown("Tema de lectura","theme",THEMES,redraw_text=True),
                  ft.Text("El tema solo cambia el área del texto.")),
-            body(dropdown("Tipografía","font",FONTS,reflow=True),
-                 dropdown("Alineación","text_align",TEXT_ALIGNMENTS,redraw_text=True),
-                 ft.Text("Tamaño de la letra"),slider("font_size",12,32,20,"sp",True),
-                 ft.Text("Margen lateral"),slider("padding",8,36,14,"dp",True)),
             body(wrapping_switch("Reabrir el último libro","reopen_last"),
                  ft.Text("Si lo desactivas, Pulso abre en Mis libros."),
+                 wrapping_switch("Mostrar resumen de lectura antes de salir","exit_summary"),
                  *([wrapping_switch("Modo Cacomixtle","locked_reading"),
                     ft.Text("Lee con Android bloqueado. En Biblioteca, toca el candado para elegir libros. Requiere Android 8.1 y bloqueo seguro.")] if state.get("android") else [])),
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],

@@ -1,4 +1,4 @@
-from test_flet_binding import settings_tabs
+from test_flet_binding import tab_controls, settings_tabs
 import json
 import os
 import tempfile
@@ -59,11 +59,12 @@ class ReopenTest(unittest.TestCase):
         Preferences(self.storage).save({"reopen_last":False})
         page = FakePage()
         main(page)
-        settings = page.root.content.controls[0].content.controls[0].controls[1]
+        settings = next(c for c in page.root.content.controls[0].content.controls[0].controls
+                        if getattr(c, "tooltip", "") == "Ajustes de lectura")
         settings.on_click(None)
         dialog = page.dialog
         self.assertEqual([a.content for a in dialog.actions],["Listo"])
-        row = settings_tabs(dialog).content.controls[1].controls[5].content.controls[0]
+        row = tab_controls(dialog, "Inicio")[0]
         toggle, label = row.controls
         self.assertEqual(label.value,"Reabrir el último libro")
         self.assertTrue(label.expand)

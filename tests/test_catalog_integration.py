@@ -1,4 +1,4 @@
-from test_flet_binding import settings_tabs
+from test_flet_binding import tab_controls, settings_tabs
 import asyncio
 import json
 from pathlib import Path
@@ -179,8 +179,7 @@ class CatalogIntegrationTest(unittest.TestCase):
             return page
 
         def mask_sliders(page):
-            mask = settings_tabs(page.dialog).content.controls[1].controls[0]
-            return [el for el in mask.content.controls if isinstance(el, ft.Slider)]
+            return [el for el in tab_controls(page.dialog, "Texto", "Máscara") if isinstance(el, ft.Slider)]
 
         with TemporaryDirectory() as directory, patch.dict("os.environ", {"FLET_APP_STORAGE_DATA":directory}), patch.object(ft.SafeArea,"update"):
             first = new_reader()

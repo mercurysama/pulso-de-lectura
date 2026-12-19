@@ -15,6 +15,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 import org.json.JSONObject
+import java.io.File
 
 /** One native alarm per active phase; the UI, not the alarm, advances the phase. */
 class PomodoroAlarmReceiver : BroadcastReceiver() {
@@ -64,8 +65,8 @@ internal object PomodoroFeedback {
             return
         }
         val cue = payload.optString("cue")
-        val due = payload.optLong("due", -1L)
         val now = SystemClock.elapsedRealtime()
+        val due = if (payload.optBoolean("fire")) now else payload.optLong("due", -1L)
         if (cue !in assets || due <= 0 || due > now + 3_601_000L) return
         val same = token == store.getString("token", null)
         if (same && store.getBoolean("delivered", false)) return
@@ -99,6 +100,17 @@ internal object PomodoroFeedback {
         }
     }
 
+    fun suspendForHandoff(context: Context) {
+        clearCallback()
+        val alarm = context.getSystemService(AlarmManager::class.java)
+        pending(context)?.let { alarm?.cancel(it); it.cancel() }
+        stop(context)
+    }
+
+    fun deliverIfDue(context: Context) {
+        deliver(context, prefs(context).getString("token", null))
+    }
+
     private fun clearCallback() {
         callback?.let(handler::removeCallbacks)
         callback = null
@@ -127,8 +139,19 @@ internal object PomodoroFeedback {
                 vibrating = true
             }
         } catch (_: RuntimeException) { /* Optional feedback only. */ }
-        if (store.getBoolean("sound", false)) playSound(context, asset)
+        val soundStarted = store.getBoolean("sound", false) && playSound(context, asset)
+        acknowledge(context, token, vibrating, soundStarted)
         return true
+    }
+
+    private fun acknowledge(context: Context, token: String, vibration: Boolean, sound: Boolean) {
+        runCatching {
+            val root = File(context.filesDir, "data")
+            val tmp = File(root, ".pulso-pomodoro-delivery.tmp")
+            tmp.writeText(JSONObject().put("token", token)
+                .put("vibration_started", vibration).put("sound_started", sound).toString())
+            tmp.renameTo(File(root, ".pulso-pomodoro-delivery"))
+        }
     }
 
     private fun alarmAttributes() = AudioAttributes.Builder()
@@ -136,11 +159,11 @@ internal object PomodoroFeedback {
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
-    private fun playSound(context: Context, asset: Int) {
+    private fun playSound(context: Context, asset: Int): Boolean {
         player?.release()
         player = null
         val audio = runCatching { MediaPlayer.create(context, asset, alarmAttributes(), 0) }
-            .getOrNull() ?: return
+            .getOrNull() ?: return false
         player = audio
         fun release() {
             if (player === audio) {
@@ -153,8 +176,10 @@ internal object PomodoroFeedback {
         try {
             audio.start()
             handler.postDelayed({ release() }, 7_000)
+            return true
         } catch (_: RuntimeException) {
             release()
+            return false
         }
     }
 

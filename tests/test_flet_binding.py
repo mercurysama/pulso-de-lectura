@@ -23,6 +23,16 @@ def at(x,y):
 def settings_tabs(dialog):
     return dialog.content.content.controls[-1].content
 
+def tab_controls(dialog, label, section=None):
+    bar, view = settings_tabs(dialog).content.controls
+    index = next(i for i, tab in enumerate(bar.tabs) if tab.label == label)
+    controls = view.controls[index].content.controls
+    if section is not None:
+        controls = next(panel.content.controls for panel in controls
+                        if panel.content.controls[0].value == section)
+    return controls
+
+
 class FletBindingTest(unittest.TestCase):
     def setUp(self):
         self.page = PageFake()
@@ -67,7 +77,7 @@ class FletBindingTest(unittest.TestCase):
     def test_small_font_waits_until_entire_next_line_clears_finger(self):
         self.gesture.on_double_tap(None)
         view = settings_tabs(self.page.dialog).content.controls[1]
-        size = next(c for c in view.controls[4].content.controls if isinstance(c,ft.Slider))
+        size = next(c for c in tab_controls(self.page.dialog, "Texto", "Texto") if isinstance(c,ft.Slider))
         size.value = 12
         size.on_change_end(SimpleNamespace(control=size))
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
@@ -126,7 +136,7 @@ class FletBindingTest(unittest.TestCase):
     def test_black_mask_opacity_does_not_change_margin(self):
         self.assertEqual(self.mask.shapes[0].paint.color,ft.Colors.with_opacity(.90,ft.Colors.BLACK))
         self.gesture.on_double_tap(None)
-        knob=next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider) and c.min==90)
+        knob=next(c for c in tab_controls(self.page.dialog, "Texto", "Máscara") if isinstance(c,ft.Slider) and c.min==90)
         knob.value=95
         knob.on_change_end(SimpleNamespace(control=knob))
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
@@ -136,7 +146,7 @@ class FletBindingTest(unittest.TestCase):
         self.assertIsInstance(self.mask.shapes[-1], cv.Circle)
     def test_margin_setting_reflows_and_moves_trigger(self):
         self.gesture.on_double_tap(None)
-        slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
+        slider = next(c for c in tab_controls(self.page.dialog, "Texto", "Máscara") if isinstance(c,ft.Slider) and c.min == 24)
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
@@ -148,7 +158,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         tabs = settings_tabs(self.page.dialog)
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Capítulos","Temas","Texto","Inicio","Pomodoro","Fuentes","Acerca de"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Texto","Marcadores","Capítulos","Temas","Inicio","Pomodoro","Fuentes","Acerca de"])
         view = tabs.content.controls[1]
         theme = view.controls[3].content.controls[0]
         theme.value = "Noche cálida"
@@ -156,7 +166,7 @@ class FletBindingTest(unittest.TestCase):
         self.assertEqual(self.gesture.content.controls[0].bgcolor,"#201815")
         self.assertEqual(self.text.shapes[0].style.color,"#F0D3AB")
         self.assertEqual(self.mask.shapes[-2].paint.color,ft.Colors.BLACK)
-        size = next(c for c in view.controls[4].content.controls if isinstance(c,ft.Slider))
+        size = next(c for c in tab_controls(self.page.dialog, "Texto", "Texto") if isinstance(c,ft.Slider))
         size.value=24
         size.on_change_end(SimpleNamespace(control=size))
         self.assertEqual(self.text.shapes[0].style.size,24)
@@ -187,7 +197,7 @@ class FletBindingTest(unittest.TestCase):
         info = self.gesture.content.controls[-2].content
         self.assertEqual(len(info.shapes),4)
         self.gesture.on_double_tap(None)
-        switch = settings_tabs(self.page.dialog).content.controls[1].controls[6].content.controls[0]
+        switch = tab_controls(self.page.dialog, "Pomodoro")[0]
         self.assertFalse(switch.value)
         switch.value = True
         switch.on_change(SimpleNamespace(control=switch))
@@ -212,7 +222,7 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_tap_up(at(300,100))
         self.assertRegex(info.shapes[2].value, r"^Pant\. 2/\d+$")
         self.gesture.on_double_tap(None)
-        slider = next(c for c in settings_tabs(self.page.dialog).content.controls[1].controls[0].content.controls if isinstance(c,ft.Slider))
+        slider = next(c for c in tab_controls(self.page.dialog, "Texto", "Máscara") if isinstance(c,ft.Slider) and c.min == 24)
         slider.value = 72
         slider.on_change_end(SimpleNamespace(control=slider))
         self.assertEqual([item.y for item in info.shapes], [580, 580, 575, 586])
@@ -231,7 +241,7 @@ class FletBindingTest(unittest.TestCase):
                     state, set_pref=save, bookmark_controls=lambda: [],
                     page_slider=None, dismissed=None, close_menu=None,
                     show_catalog=None, exit_app=None)
-                return settings_tabs(dialog).content.controls[1].controls[6].content.controls
+                return tab_controls(dialog, "Pomodoro")
             for index, value, color in ((2, 31, FOCUS_SLIDER_COLOR),
                                         (3, 8, REST_SLIDER_COLOR),
                                         (4, 21, REST_SLIDER_COLOR)):
@@ -340,7 +350,7 @@ class FletBindingTest(unittest.TestCase):
                             for item in self.text.shapes))
         before = [item.value for item in self.text.shapes]
         self.gesture.on_double_tap(None)
-        tab = settings_tabs(self.page.dialog).content.controls[1].controls[4].content.controls
+        tab = tab_controls(self.page.dialog, "Texto", "Texto")
         control = next(c for c in tab if isinstance(c,ft.Dropdown) and c.label=="Alineación")
         self.assertEqual(control.value,"Centrado")
         for choice, x, align in (("Derecha",340,ft.Alignment.CENTER_RIGHT),

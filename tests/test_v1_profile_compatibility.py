@@ -14,7 +14,7 @@ import flet as ft
 from main import main
 from reader import SAMPLE
 from test_epub import sample_epub
-from test_flet_binding import at, settings_tabs
+from test_flet_binding import tab_controls, at, settings_tabs
 from test_reopen import FakePage
 
 
@@ -40,8 +40,8 @@ class ProfileCompatibilityTest(unittest.TestCase):
             gesture = page.root.content
             gesture.on_double_tap(None)
             tabs = settings_tabs(page.dialog).content.controls[1].controls
-            self.assertFalse(tabs[0].content.controls[0].value)
-            self.assertEqual(tabs[0].content.controls[1].value,"Ámbar")
+            self.assertFalse(next(c.value for c in tab_controls(page.dialog, "Texto", "Máscara") if isinstance(c, ft.Switch)))
+            self.assertEqual(next(c.value for c in tab_controls(page.dialog, "Texto", "Máscara") if isinstance(c, ft.Dropdown) and c.label == "Color del punto"),"Ámbar")
             self.assertEqual(tabs[3].content.controls[0].value,"Noche cálida")
             marker = tabs[1].content.controls[1]
             marker.on_click(None)
