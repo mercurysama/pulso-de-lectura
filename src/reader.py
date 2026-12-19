@@ -1,6 +1,7 @@
 """Geometría y navegación independientes de Flet."""
 import math
 import textwrap
+import re
 
 FONT, ROW, X_PAD, TOP, FINGER = 17, 32, 20, 28, 20
 MARGIN, MIN_MARGIN, MAX_MARGIN, GAP = 32, 24, 72, 8
@@ -18,9 +19,75 @@ Volvió entonces la luz. Las hojas dibujaban figuras sobre el agua, y cada figur
 Al regresar a casa, la piedra seguía en su bolsillo. La dejó junto a la ventana y abrió el cuaderno. Escribió el nombre del sendero, la fecha y una sola palabra: mañana."""
 
 
-def paginate(text, width, height, margin=MARGIN, *, font_size=FONT, padding=X_PAD, row_height=ROW, cell_factor=.62):
+class Heading(str):
+    def __new__(cls, value, *, synthetic=False, chapter=None):
+        obj = super().__new__(cls, value)
+        obj.synthetic = synthetic
+        obj.chapter = chapter
+        return obj
+
+
+def chapter_positions(text, offsets):
+    """Find chapter boundaries in one pass, retaining original bookmark offsets."""
+    remaining = iter(sorted(offsets))
+    target = next(remaining, None)
+    units = 0
+    for pos, letter in enumerate(text):
+        if letter.isspace():
+            continue
+        if units == target:
+            yield target, pos
+            target = next(remaining, None)
+            if target is None:
+                break
+        units += 1
+
+
+def chapter_lines(text, chapters, cols):
+    headings = {}
+    for title, offset in chapters:
+        if type(offset) is int and offset >= 0 and title.strip():
+            headings.setdefault(offset, title)
+    boundaries = list(chapter_positions(text, headings))
+    cursor = 0
+    lines = []
+    def body(chunk):
+        for paragraph in chunk.split("\n\n"):
+            if paragraph.strip():
+                lines.extend(textwrap.wrap(("  " if lines else "") + paragraph.strip(), cols))
+    for i, (offset, pos) in enumerate(boundaries):
+        body(text[cursor:pos])
+        if lines:
+            lines.append("")
+        title = headings[offset]
+        end = boundaries[i+1][1] if i+1 < len(boundaries) else len(text)
+        segment = text[pos:end]
+        # Reuse the document heading if already at this anchor, even in PDFs
+        # where extraction joined the title and body with a space.
+        pattern = r"\s+".join(re.escape(word) for word in title.split()) + r"(?=\s|$)"
+        match = re.match(pattern, segment, re.IGNORECASE)
+        printed = match[0] if match else title
+        for row, line in enumerate(textwrap.wrap(printed, cols)):
+            lines.append(Heading(line, synthetic=not match, chapter=offset if row == 0 else None))
+        cursor = pos + (match.end() if match else 0)
+    body(text[cursor:])
+    return lines
+
+
+def resolve_chapter(pages, anchor):
+    for page, lines in enumerate(pages):
+        for row, line in enumerate(lines):
+            if isinstance(line, Heading) and line.chapter == anchor:
+                return page, row
+    return resolve_anchor(pages, anchor)
+
+
+def paginate(text, width, height, margin=MARGIN, *, font_size=FONT, padding=X_PAD, row_height=ROW, cell_factor=.62, chapters=()):
     cols = max(8, math.floor((width - 2 * padding) / (font_size * cell_factor)))
     rows = max(1, math.floor((height - TOP - FINGER - GAP - margin) / row_height))
+    if chapters:
+        lines = chapter_lines(text, chapters, cols)
+        return [lines[i:i + rows] for i in range(0, len(lines), rows)] or [[]]
     lines = []
     for paragraph in text.split("\n\n"):
         if lines:
@@ -63,7 +130,7 @@ def in_control_margin(finger_y, height, margin=MARGIN):
 
 def text_units(line):
     """Non-space offsets survive wraps and paragraph indentation."""
-    return sum(not char.isspace() for char in line)
+    return 0 if getattr(line, 'synthetic', False) else sum(not char.isspace() for char in line)
 
 
 def line_anchor(pages, page_index, row_index):
@@ -74,6 +141,8 @@ def line_anchor(pages, page_index, row_index):
 def resolve_anchor(pages, anchor):
     for page_index,page in enumerate(pages):
         for row_index,line in enumerate(page):
+            if anchor == 0 and isinstance(line, Heading) and line.chapter is not None:
+                return page_index,row_index
             length = text_units(line)
             if anchor < length:
                 return page_index,row_index

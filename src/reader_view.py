@@ -2,7 +2,7 @@
 import flet as ft
 import flet.canvas as cv
 
-from reader import TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
+from reader import Heading, TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
 from pulso_version import VERSION
 from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
 
@@ -49,6 +49,7 @@ def update_end_panel(footer, final_note, end_position, state, meter, end_navigat
 def draw_sheet(layer, sheet, state):
     background, ink = THEMES[state["theme"]]
     style = ft.TextStyle(size=state["font_size"], color=ink, font_family=FONTS[state["font"]][0])
+    bold = ft.TextStyle(size=state["font_size"], color=ink, font_family=FONTS[state["font"]][0], weight=ft.FontWeight.BOLD)
     layer.controls[0].bgcolor = background
     row = state["row"]
     x, alignment = {
@@ -57,7 +58,7 @@ def draw_sheet(layer, sheet, state):
         "Derecha": (state["width"]-state["padding"], ft.Alignment.CENTER_RIGHT),
     }[state["text_align"]]
     sheet.shapes = [
-        cv.Text(x=x, y=TOP + row*i + row/2, value=line, style=style,
+        cv.Text(x=x, y=TOP + row*i + row/2, value=line, style=bold if isinstance(line, Heading) else style,
                 alignment=alignment, max_lines=1)
         for i, line in enumerate(state["pages"][state["index"]])
     ]
@@ -111,7 +112,7 @@ def tomato_hit(x, y, width, height, margin):
     return abs(x - cx) <= 20 and max(height - margin, cy - 16) <= y <= min(height, cy + 16)
 
 
-def tomato_shapes(x, y, fill, resting, paused=False):
+def tomato_shapes(x, y, fill, resting, paused=False, waiting=False):
     left, top = x - 7, y - 5
     live = "#8AC47B" if resting else "#F07870"
     base = ft.Paint(color="#6A4D4C")
@@ -129,7 +130,11 @@ def tomato_shapes(x, y, fill, resting, paused=False):
         if filled > 0:
             result.append(cv.Rect(x=left+start+1,y=top+i+1-filled,
                                   width=width-2,height=filled,paint=active))
-    if paused:
+    if waiting:
+        for offset, height in ((-2,7),(-1,7),(0,5),(1,3),(2,1)):
+            result.append(cv.Rect(x=x+offset,y=y-height//2,width=1,height=height,
+                                  paint=ft.Paint(color="#F0F2F5")))
+    elif paused:
         for offset in (-3, 1):
             result.append(cv.Rect(x=x+offset,y=y-2,width=2,height=5,
                                   paint=ft.Paint(color="#F0F2F5")))
@@ -154,6 +159,13 @@ def draw_hud(hud, state, seconds, local_time, timer=None, *, screen=None):
             style=ft.TextStyle(size=size,color="#A3ADB5",font_family="GuiaMono"),
             alignment=ft.Alignment.CENTER_RIGHT,max_lines=1))
     if timer:
+        if len(timer) > 3 and timer[3]:
+            resting = timer[1]
+            items.append(cv.Text(x=state["width"]/2-10,y=y+6,
+                value="Iniciar lectura" if resting else "Iniciar descanso",
+                style=ft.TextStyle(size=8,color="#E4B680",font_family="GuiaMono"),
+                alignment=ft.Alignment.CENTER,max_lines=1))
+            items[1].y = y-5
         items.extend(tomato_shapes(*tomato_center(state["width"],state["height"],state["margin"]), *timer))
     if items != hud.shapes:
         hud.shapes = items
@@ -162,7 +174,8 @@ def draw_hud(hud, state, seconds, local_time, timer=None, *, screen=None):
 
 
 def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
-                    dismissed, close_menu, show_catalog, exit_app):
+                    dismissed, close_menu, show_catalog, exit_app,
+                    chapter_controls=lambda: (), preview_alarm=None, open_source=None):
     def dropdown(label,key,options,reflow=False,redraw_text=False):
         return ft.Dropdown(label=label,value=state[key],
             options=[ft.DropdownOption(key=name) for name in options],
@@ -206,16 +219,26 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
     def body(*controls):
         return ft.Container(padding=10,content=ft.Column(scroll=ft.ScrollMode.AUTO,controls=list(controls)))
 
-    tabs = ft.Tabs(length=7,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
+    def source_button(label, url):
+        if open_source is None:
+            return ft.TextButton(label, url=url)
+
+        async def open_in_browser(_):
+            await open_source(url)
+
+        return ft.TextButton(label, on_click=open_in_browser)
+
+    tabs = ft.Tabs(length=9,selected_index=0,content=ft.Column(expand=True,spacing=4,controls=[
         ft.TabBar(scrollable=True,label_padding=8,label_text_style=ft.TextStyle(size=12),
             unselected_label_text_style=ft.TextStyle(size=12),
-            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro","Acerca de")]),
+            tabs=[ft.Tab(label=name) for name in ("Máscara","Marcadores","Capítulos","Temas","Texto","Inicio","Pomodoro","Fuentes","Acerca de")]),
         ft.TabBarView(expand=True,controls=[
             body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                  dropdown("Color del punto","marker",MARKERS),
                  ft.Text("Altura del margen de control"),slider("margin",MIN_MARGIN,MAX_MARGIN,12,"dp",True),
                  ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%")),
             body(*bookmark_controls()),
+            body(*chapter_controls()),
             body(dropdown("Tema de lectura","theme",THEMES,redraw_text=True),
                  ft.Text("El tema solo cambia el área del texto.")),
             body(dropdown("Tipografía","font",FONTS,reflow=True),
@@ -228,12 +251,22 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                     ft.Text("Lee con Android bloqueado. En Biblioteca, toca el candado para elegir libros. Requiere Android 8.1 y bloqueo seguro.")] if state.get("android") else [])),
             body(ft.Switch(label="Activar Pomodoro",value=state["pomodoro"],
                           on_change=lambda e: set_pref("pomodoro",e.control.value)),
-                 ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Pulso vibra al cambiar de fase."),
+                 ft.Text("El tomate se vacía al leer y se llena al descansar. Tócalo para pausar o reanudar. Al terminar cada fase, Pulso avisa y espera a que toques el tomate para iniciar la siguiente."),
                  duration("Lectura (cada pomodoro)", "focus_minutes", 60, FOCUS_SLIDER_COLOR),
                  duration("Descanso corto", "break_minutes", 30, REST_SLIDER_COLOR),
                  duration("Descanso largo", "long_break_minutes", 60, REST_SLIDER_COLOR),
                  ft.Text("Bloques de lectura antes del descanso largo"),slider("focus_blocks",2,8,6,""),
-                 dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS)),
+                 dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS),
+                 *([ft.Text("Usa el volumen multimedia. Sonido disponible en el lector normal."),
+                    ft.TextButton("Probar sonido",on_click=preview_alarm)] if preview_alarm else [])),
+            body(ft.Text("Proyecto Gutenberg",size=18),
+                 ft.Text("Biblioteca gratuita de libros electrónicos. Descarga un EPUB y ábrelo desde la Biblioteca de Pulso."),
+                 source_button("Abrir Proyecto Gutenberg", "https://www.gutenberg.org/"),
+                 source_button("Ver libros en español", "https://www.gutenberg.org/browse/languages/es"),
+                 ft.Divider(),
+                 ft.Text("Biblioteca PruébaT",size=18),
+                 ft.Text("Biblioteca digital de Fundación Carlos Slim, con libros en PDF y EPUB."),
+                 source_button("Abrir Biblioteca PruébaT", "https://pruebat.org/biblioteca-digital")),
             body(ft.Text("Pulso de Lectura",size=18),
                  ft.Text(f"Versión {VERSION}",size=14,selectable=True),
                  ft.Text("Lector para PDF y EPUB con guía por renglón.")),

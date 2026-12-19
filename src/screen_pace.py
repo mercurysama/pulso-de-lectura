@@ -24,6 +24,9 @@ class ScreenPace:
 
     def complete(self, words, now):
         elapsed = self.elapsed + (max(0.0, now - self.started) if self.started is not None else 0.0)
-        if self.page is not None and elapsed >= 1 and words > 0:
+        # Always replace the previous result on a forward transition. No
+        # recorded contact is not evidence of the previous screen's pace.
+        self.last = (0, None)
+        if self.page is not None and elapsed >= 0.1 and words > 0:
             self.last = (int(elapsed), round(words * 60 / elapsed))
         self.discard()

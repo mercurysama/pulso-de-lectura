@@ -39,15 +39,21 @@ class XHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.anchors = {}
         self.ignored = []
         self.saw_body = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "body" and not self.ignored:
             self.parts.clear()
+            self.anchors.clear()
             self.saw_body = True
         if tag in self.hidden:
             self.ignored.append(tag)
+        if not self.ignored:
+            for key, value in attrs:
+                if key in ('id', 'xml:id', 'name') and value:
+                    self.anchors.setdefault(value, len(self.parts))
         if not self.ignored and tag in self.blocks:
             self.parts.append("\n")
 
@@ -71,7 +77,54 @@ def decode_chapter(data):
         return data.decode("utf-16")
     return data.decode("utf-8-sig")
 
-def extract_epub(data):
+def authored_toc(opf, items, spine, read):
+    nav = next((x for x in items.values() if "nav" in x.get("properties", "").split()), None)
+    ncx = items.get(spine.get("toc"))
+    for source in (nav, ncx):
+        if source is None:
+            continue
+        try:
+            name = path_for(posixpath.dirname(opf), source.attrib["href"])
+            data = read(name)
+            if source is nav:
+                data = re.sub(rb"<!DOCTYPE\s+html\s*>", b"", data, count=1, flags=re.I)
+            doc = xml(data)
+            if source is nav:
+                toc = next(x for x in doc.iter() if local(x.tag) == "nav"
+                           and "toc" in x.get("{http://www.idpf.org/2007/ops}type", "").split())
+                links = [(x.get("href"), "".join(x.itertext()))
+                         for x in toc.iter() if local(x.tag) == "a"]
+            else:
+                toc = next(x for x in doc.iter() if local(x.tag) == "navMap")
+                links = []
+                for node in toc.iter():
+                    if local(node.tag) != "navPoint":
+                        continue
+                    ref = next((x for x in node if local(x.tag) == "content"), None)
+                    label = next((x for x in node if local(x.tag) == "navLabel"), None)
+                    if ref is not None and label is not None:
+                        links.append((ref.get("src"), "".join(label.itertext())))
+        except (ValueError, KeyError, ET.ParseError, StopIteration):
+            continue
+        result = []
+        for href, title in links:
+            title = " ".join(title.split())
+            if not href or not title:
+                continue
+            try:
+                uri = urlsplit(href)
+                target = path_for(posixpath.dirname(name), href) if uri.path else name
+                if uri.scheme or uri.netloc:
+                    continue
+                result.append((target, unquote(uri.fragment), title))
+            except ValueError:
+                continue
+        if result:
+            return result
+    return []
+
+
+def extract_epub(data, *, with_toc=False):
     if len(data) > MAX_ARCHIVE:
         raise ValueError(LIMIT)
     try:
@@ -114,6 +167,12 @@ def extract_epub(data):
             items = {x.get("id"): x for x in manifest if local(x.tag) == "item"}
             spine = next(x for x in package if local(x.tag) == "spine")
             chapters = []
+            offsets = {}
+            offset = 0
+            toc = authored_toc(opf, items, spine, read) if with_toc else []
+            targets = {}
+            for path, fragment, _ in toc:
+                targets.setdefault(path, set()).add(fragment)
             budget = MAX_TOTAL
             text_budget = 12 * 1024 * 1024
             for ref in spine:
@@ -136,9 +195,25 @@ def extract_epub(data):
                     text_budget -= len(plain)
                     if text_budget < 0:
                         raise ValueError(LIMIT)
+                    if name in targets:
+                        offsets.setdefault((name, ""), offset)
+                        fragments = targets[name] & parser.anchors.keys()
+                        pending = iter(sorted((parser.anchors[f], f) for f in fragments))
+                        marker = next(pending, None)
+                        units = offset
+                        for i, part in enumerate(parser.parts):
+                            while marker is not None and marker[0] == i:
+                                offsets.setdefault((name, marker[1]), units)
+                                marker = next(pending, None)
+                            units += sum(not c.isspace() for c in part)
+                    offset += sum(not c.isspace() for c in plain)
                     chapters.append(plain)
             if not chapters:
                 raise ValueError("No se encontró texto de lectura en el EPUB.")
-            return title, "\n\n".join(chapters), len(chapters)
+            result = title, "\n\n".join(chapters), len(chapters)
+            if with_toc:
+                return (*result, [[label, offsets[(path, frag)]] for path, frag, label in toc
+                                  if (path, frag) in offsets and offsets[(path, frag)] < offset])
+            return result
     except (KeyError, BadZipFile, ET.ParseError, StopIteration, UnicodeError, NotImplementedError, OSError, RuntimeError) as exc:
         raise ValueError(INVALID) from exc

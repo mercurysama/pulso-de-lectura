@@ -8,7 +8,7 @@ from books import Library, Reading, words
 from catalog_view import catalog_panel
 from reader_prefs import Preferences, FONTS, THEMES
 from screen_pace import ScreenPace
-from pomodoro import Pomodoro, request_alarm
+from pomodoro import Pomodoro, request_alarm, request_transition
 from locked_reading import accept_result, arm
 from document_intake import DocumentIntake, has_pending_document, request_android_document_picker
 from reader_interactions import SessionClock, TAP_WINDOW, TapSequence
@@ -17,7 +17,7 @@ from reader_view import (POINT_RADIUS, draw_hud, draw_mask, draw_sheet,
 import flet as ft
 import flet.canvas as cv
 from reader import (ROW, TOP, FINGER, MARGIN,
-                    SAMPLE, paginate, next_page, aperture, focus_clearance, in_back_gesture_edge, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor)
+                    SAMPLE, paginate, next_page, aperture, focus_clearance, in_back_gesture_edge, in_control_margin, last_line_finger_y, line_anchor, resolve_anchor, resolve_chapter)
 
 BG = "#101820"
 INK = "#EDF4F6"
@@ -86,7 +86,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         x, y = state["point"] or (state["width"]/2, state["finger"])
         x = max(POINT_RADIUS, min(state["width"]-POINT_RADIUS,x))
         y = max(POINT_RADIUS, min(state["height"]-POINT_RADIUS,y))
-        return (pos.x-x)**2 + (pos.y-y)**2 <= POINT_RADIUS**2
+        # Keep the drawn dot small but give a fingertip room to land.
+        return (pos.x-x)**2 + (pos.y-y)**2 <= max(22, POINT_RADIUS)**2
 
     def update_hud():
         sync_session()
@@ -94,17 +95,16 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             seconds = session.seconds(monotonic())
             timer = None
             if state["pomodoro"]:
+                already_waiting = pomodoro.waiting
                 fill, resting = pomodoro.progress(
                     seconds,state["focus_minutes"],state["break_minutes"],
                     state["focus_blocks"],state["long_break_minutes"])
-                previous = state.get("pomodoro_resting")
-                state["pomodoro_resting"] = resting
-                if previous is not None and resting != previous:
-                    if haptic is not None:
+                if pomodoro.waiting and not already_waiting:
+                    native_cue = (state.get("android") and
+                                  request_transition(storage,state["pomodoro_sound"]))
+                    if not native_cue and haptic is not None:
                         page.run_task(pomodoro_tick)
-                    if getattr(page,"platform",None) == ft.PagePlatform.ANDROID:
-                        request_alarm(storage,state["pomodoro_sound"])
-                timer = fill, resting, pomodoro.paused
+                timer = fill, resting, pomodoro.paused, pomodoro.waiting
             draw_hud(hud, state, seconds, datetime.now().strftime("%H:%M"), timer,
                      screen=screen_pace.last)
 
@@ -166,7 +166,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         anchor = current_anchor() if state["pages"] else 0
         row = max(24, state["font_size"] + 15)
         pages = paginate(record["text"],w,h,state["margin"],font_size=state["font_size"],
-                         padding=state["padding"],row_height=row,cell_factor=FONTS[state["font"]][1])
+                         padding=state["padding"],row_height=row,cell_factor=FONTS[state["font"]][1],
+                         chapters=record.get("chapter_index", ()))
         index, line = resolve_anchor(pages,anchor)
         if state["finished"]:
             index,line = len(pages)-1,max(0,len(pages[-1])-1)
@@ -176,7 +177,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
             redraw()
 
     def on_resize(e):
-        if e.width and e.height:
+        if e.width and e.height and (e.width,e.height) != (state["width"],state["height"]):
             size(e.width,e.height)
 
     def follow(e):
@@ -337,7 +338,8 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     def toggle_tomato(pos):
         if (state["pomodoro"] and not (state["menu"] or state["catalog"] or state["finished"])
                 and tomato_hit(pos.x,pos.y,state["width"],state["height"],state["margin"])):
-            pomodoro.toggle(session.seconds(monotonic()))
+            update_hud()  # Settle a deadline before interpreting the tap.
+            pomodoro.toggle(session.seconds(monotonic()), state["focus_blocks"])
             update_hud()
             return True
         return False
@@ -437,6 +439,20 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         close_menu()
         jump(*resolve_anchor(state["pages"],anchor))
 
+    def chapter_controls():
+        if state["catalog"]:
+            return [ft.Text("Abre un libro para ver sus capítulos.")]
+        index = record.get("chapter_index")
+        if index is None:
+            return [ft.Text("Vuelve a importar este archivo para leer su índice.", size=12)]
+        if not index:
+            return [ft.Text("Este libro no tiene un índice compatible.", size=12)]
+        def go(anchor):
+            close_menu()
+            jump(*resolve_chapter(state["pages"],anchor))
+        return [ft.TextButton(content=ft.Text(title, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                              on_click=lambda _,a=anchor: go(a)) for title,anchor in index]
+
     def bookmark_controls():
         if state["catalog"]:
             return [ft.Text("Abre un libro para ver sus marcadores.")]
@@ -463,7 +479,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         old_line = line_index(state["finger"]) if key == "snap" and not state["catalog"] else None
         if key in {"pomodoro","focus_minutes","break_minutes","focus_blocks","long_break_minutes"} and state[key] != value:
             pomodoro.reset(session.seconds(monotonic()))
-            state.pop("pomodoro_resting",None)
         state[key] = value
         prefs.save(state)
         state.update(prefs.values)
@@ -500,6 +515,12 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         else:
             await page.window.close()
 
+    def preview_pomodoro_sound(_):
+        if state["pomodoro_sound"] == "Sin sonido":
+            page.show_dialog(ft.SnackBar(ft.Text("Elige Suave o Doble para probar un sonido.")))
+        elif not request_alarm(storage,state["pomodoro_sound"]):
+            page.show_dialog(ft.SnackBar(ft.Text("No se pudo solicitar el sonido.")))
+
     def double_tap(_):
         if state["menu"]:
             return
@@ -508,11 +529,20 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         paint_mask()
         page.show_dialog(settings_dialog(
             state, set_pref=set_pref, bookmark_controls=bookmark_controls, page_slider=page_slider,
+            chapter_controls=chapter_controls, open_source=open_source,
             dismissed=dismissed, close_menu=close_menu,
             show_catalog=lambda _: (close_menu(),show_catalog()), exit_app=exit_app,
+            preview_alarm=preview_pomodoro_sound if state.get("android") else None,
         ))
 
     picker = ft.FilePicker()
+    source_launcher = ft.UrlLauncher()
+
+    async def open_source(url):
+        try:
+            await source_launcher.launch_url(url, mode=ft.LaunchMode.EXTERNAL_APPLICATION)
+        except Exception:
+            page.show_dialog(ft.SnackBar(ft.Text("No se pudo abrir el navegador.")))
     gesture = ft.GestureDetector(expand=True, content=layer, drag_interval=16, on_pan_down=pan_down, on_pan_cancel=pan_cancel, on_pan_start=reading_pan_start,
         on_pan_update=pan_update, on_pan_end=pan_end, on_tap_up=collect_tap if multitap else tap,
         on_double_tap=None if multitap else double_tap)
@@ -530,7 +560,6 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
         session.reset()
         screen_pace.reset()
         pomodoro.reset()
-        state.pop("pomodoro_resting",None)
         size(state["width"],state["height"],update=False)
         if isinstance(record.get("anchor"),int):
             state["index"], line = resolve_anchor(state["pages"],max(0,record["anchor"]))
@@ -644,7 +673,7 @@ def main(page: ft.Page, start_in_catalog=True, pdf_consumer=None, *, enable_mult
     size(page.width or 360, page.height or 640, update=False)
     redraw()
     if start_in_catalog:
-        page.services.extend([picker,haptic])
+        page.services.extend([picker,haptic,source_launcher])
     page.add(safe)
     if start_in_catalog:
         has_pending_book = bool(pdf_consumer and has_pending_document(storage))

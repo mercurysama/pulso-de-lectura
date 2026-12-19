@@ -36,6 +36,7 @@ def overlay(template, output, activity):
                 anchor = "        </activity>"
                 if manifest.count(anchor) != 1:
                     raise ValueError("Cambió la estructura del manifiesto Flet.")
+                manifest = manifest.replace("    <application", '    <uses-permission android:name="android.permission.VIBRATE" />\n    <application', 1)
                 data = manifest.replace(anchor, MANIFEST_FILTER + anchor + "\n" + LOCK_ACTIVITY).encode("utf-8")
                 count += 1
             elif "/android/app/src/main/kotlin/" in path and path.endswith("/MainActivity.kt"):

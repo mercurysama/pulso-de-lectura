@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,7 +67,7 @@ class FletBindingTest(unittest.TestCase):
     def test_small_font_waits_until_entire_next_line_clears_finger(self):
         self.gesture.on_double_tap(None)
         view = settings_tabs(self.page.dialog).content.controls[1]
-        size = next(c for c in view.controls[3].content.controls if isinstance(c,ft.Slider))
+        size = next(c for c in view.controls[4].content.controls if isinstance(c,ft.Slider))
         size.value = 12
         size.on_change_end(SimpleNamespace(control=size))
         next(a for a in self.page.dialog.actions if a.content == "Seguir leyendo").on_click(None)
@@ -147,15 +148,15 @@ class FletBindingTest(unittest.TestCase):
         self.gesture.on_double_tap(None)
         tabs = settings_tabs(self.page.dialog)
         self.assertIsInstance(tabs,ft.Tabs)
-        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Temas","Texto","Inicio","Pomodoro","Acerca de"])
+        self.assertEqual([tab.label for tab in tabs.content.controls[0].tabs],["Máscara","Marcadores","Capítulos","Temas","Texto","Inicio","Pomodoro","Fuentes","Acerca de"])
         view = tabs.content.controls[1]
-        theme = view.controls[2].content.controls[0]
+        theme = view.controls[3].content.controls[0]
         theme.value = "Noche cálida"
         theme.on_select(SimpleNamespace(control=theme))
         self.assertEqual(self.gesture.content.controls[0].bgcolor,"#201815")
         self.assertEqual(self.text.shapes[0].style.color,"#F0D3AB")
         self.assertEqual(self.mask.shapes[-2].paint.color,ft.Colors.BLACK)
-        size = next(c for c in view.controls[3].content.controls if isinstance(c,ft.Slider))
+        size = next(c for c in view.controls[4].content.controls if isinstance(c,ft.Slider))
         size.value=24
         size.on_change_end(SimpleNamespace(control=size))
         self.assertEqual(self.text.shapes[0].style.size,24)
@@ -186,7 +187,7 @@ class FletBindingTest(unittest.TestCase):
         info = self.gesture.content.controls[-2].content
         self.assertEqual(len(info.shapes),4)
         self.gesture.on_double_tap(None)
-        switch = settings_tabs(self.page.dialog).content.controls[1].controls[5].content.controls[0]
+        switch = settings_tabs(self.page.dialog).content.controls[1].controls[6].content.controls[0]
         self.assertFalse(switch.value)
         switch.value = True
         switch.on_change(SimpleNamespace(control=switch))
@@ -230,7 +231,7 @@ class FletBindingTest(unittest.TestCase):
                     state, set_pref=save, bookmark_controls=lambda: [],
                     page_slider=None, dismissed=None, close_menu=None,
                     show_catalog=None, exit_app=None)
-                return settings_tabs(dialog).content.controls[1].controls[5].content.controls
+                return settings_tabs(dialog).content.controls[1].controls[6].content.controls
             for index, value, color in ((2, 31, FOCUS_SLIDER_COLOR),
                                         (3, 8, REST_SLIDER_COLOR),
                                         (4, 21, REST_SLIDER_COLOR)):
@@ -289,12 +290,57 @@ class FletBindingTest(unittest.TestCase):
             self.gesture.on_tap_up(at(40,100))
             self.assertEqual(hud.shapes[3].value, f"0:02 · {round(screen_words*60/2.5)} ppm")
 
+    def test_pace_refreshes_after_four_consecutive_drag_advances(self):
+        width, height = 320, 290
+        self.text.on_resize(SimpleNamespace(width=width,height=height))
+        hud = self.gesture.content.controls[-2].content
+        from books import words
+        with patch("main.monotonic") as clock:
+            for ordinal, duration in enumerate((3.0, .65, 2.25, 4.5)):
+                start = 100 + ordinal * 15
+                clock.return_value = start
+                marker = self.mask.shapes[-1]
+                screen_words = sum(words(item.value) for item in self.text.shapes)
+                self.assertGreater(screen_words, 0)
+                self.gesture.on_pan_down(at(marker.x,marker.y))
+                self.gesture.on_pan_start(at(marker.x,marker.y))
+                # An identical layout notification should not reset an active hold.
+                self.text.on_resize(SimpleNamespace(width=width,height=height))
+                clock.return_value = start + duration
+                self.gesture.on_pan_update(at(marker.x,height-2))
+                self.gesture.on_pan_end(None)
+                self.assertTrue(hud.shapes[2].value.startswith(f"Pant. {ordinal+2}/"))
+                self.assertEqual(hud.shapes[3].value,
+                    f"0:{int(duration):02d} · {round(screen_words*60/duration)} ppm")
+
+            # Skipping a screen without guide contact must not reuse the previous score.
+            self.gesture.on_tap_up(at(width-40,100))
+            self.assertEqual(hud.shapes[3].value, "0:00 · — ppm")
+
+    def test_sources_before_credits_links_to_gutenberg(self):
+        self.gesture.on_double_tap(None)
+        tabs = settings_tabs(self.page.dialog)
+        bar, view = tabs.content.controls
+        self.assertEqual([tab.label for tab in bar.tabs[-2:]], ["Fuentes", "Acerca de"])
+        self.assertEqual(tabs.length, len(view.controls))
+        links = [item for item in view.controls[-2].content.controls
+                 if isinstance(item, ft.TextButton)]
+        with patch.object(ft.UrlLauncher, "launch_url") as launch:
+            for button in links:
+                asyncio.run(button.on_click(None))
+        self.assertEqual([call.args[0] for call in launch.await_args_list],
+                         ["https://www.gutenberg.org/",
+                          "https://www.gutenberg.org/browse/languages/es",
+                          "https://pruebat.org/biblioteca-digital"])
+        self.assertTrue(all(call.kwargs["mode"] is ft.LaunchMode.EXTERNAL_APPLICATION
+                            for call in launch.await_args_list))
+
     def test_text_alignment_changes_anchor_without_reflow(self):
         self.assertTrue(all(item.alignment == ft.Alignment.CENTER and item.x == 180
                             for item in self.text.shapes))
         before = [item.value for item in self.text.shapes]
         self.gesture.on_double_tap(None)
-        tab = settings_tabs(self.page.dialog).content.controls[1].controls[3].content.controls
+        tab = settings_tabs(self.page.dialog).content.controls[1].controls[4].content.controls
         control = next(c for c in tab if isinstance(c,ft.Dropdown) and c.label=="Alineación")
         self.assertEqual(control.value,"Centrado")
         for choice, x, align in (("Derecha",340,ft.Alignment.CENTER_RIGHT),

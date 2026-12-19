@@ -42,7 +42,7 @@ class ProfileCompatibilityTest(unittest.TestCase):
             tabs = settings_tabs(page.dialog).content.controls[1].controls
             self.assertFalse(tabs[0].content.controls[0].value)
             self.assertEqual(tabs[0].content.controls[1].value,"Ámbar")
-            self.assertEqual(tabs[2].content.controls[0].value,"Noche cálida")
+            self.assertEqual(tabs[3].content.controls[0].value,"Noche cálida")
             marker = tabs[1].content.controls[1]
             marker.on_click(None)
             self.assertIsNone(page.dialog)

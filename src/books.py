@@ -7,7 +7,7 @@ import json
 import re
 from epub_reader import extract_epub
 
-def extract_pdf(data):
+def extract_pdf(data, *, with_toc=False):
     if b"%PDF-" not in data[:1024]:
         raise ValueError("El archivo no es un PDF válido.")
     from pypdf import PdfReader
@@ -21,6 +21,8 @@ def extract_pdf(data):
     edge_counts = Counter(line for lines in pages if len(lines) > 2 for line in set((lines[0], lines[-1])))
     repeated = {line for line,n in edge_counts.items() if n > 1 and n >= .6*len(pages)}
     clean = []
+    offsets = {}
+    offset = 0
     for number, lines in enumerate(pages, 1):
         kept = []
         for i, line in enumerate(lines):
@@ -29,10 +31,36 @@ def extract_pdf(data):
                     continue
             kept.append(line)
         if kept:
-            clean.append(" ".join(kept))
+            offsets[number - 1] = offset
+            block = " ".join(kept)
+            offset += sum(not c.isspace() for c in block)
+            clean.append(block)
     if not clean:
         raise ValueError("No hay texto seleccionable. Esta versión no lee documentos escaneados.")
-    return "\n\n".join(clean), len(pages)
+    result = "\n\n".join(clean), len(pages)
+    if not with_toc:
+        return result
+    toc = []
+    try:
+        outline = reader.outline
+    except Exception:
+        outline = []
+    stack = [iter(outline)]
+    while stack and len(toc) < 2000:
+        item = next(stack[-1], None)
+        if item is None:
+            stack.pop()
+        elif isinstance(item, list):
+            stack.append(iter(item))
+        else:
+            try:
+                page = reader.get_destination_page_number(item)
+                title = " ".join(str(item.title).split())
+                if page in offsets and title:
+                    toc.append([title, offsets[page]])
+            except Exception:
+                continue
+    return (*result, toc)
 
 def pdf_text(data):
     return extract_pdf(data)[0]
@@ -53,20 +81,24 @@ class Library:
         suffix = Path(name).suffix.lower()
         epub = suffix == ".epub" or (not suffix and data.startswith(b"PK"))
         if key not in self.books and epub:
-            title, text, chapters = extract_epub(data)
+            title, text, chapters, toc = extract_epub(data, with_toc=True)
             self.books[key] = {"title": title or Path(name).stem, "text": text,
-                               "format": "epub", "epub_chapters": chapters,
+                               "format": "epub", "epub_chapters": chapters, "chapter_index": toc,
                                "document_words": words(text)}
             self.save()
         elif key not in self.books:
-            text, page_count = extract_pdf(data)
+            text, page_count, toc = extract_pdf(data, with_toc=True)
             self.books[key] = {"title": Path(name).stem, "text": text,
-                               "format": "pdf", "pdf_pages": page_count, "document_words": words(text)}
+                               "format": "pdf", "pdf_pages": page_count, "chapter_index": toc, "document_words": words(text)}
             self.save()
-        elif not epub and "pdf_pages" not in self.books[key]:
-            _, page_count = extract_pdf(data)
+        elif "chapter_index" not in self.books[key] or (not epub and "pdf_pages" not in self.books[key]):
             entry = self.books[key]
-            entry.update(pdf_pages=page_count, document_words=words(entry["text"]))
+            if epub:
+                _, _, _, toc = extract_epub(data, with_toc=True)
+            else:
+                _, page_count, toc = extract_pdf(data, with_toc=True)
+                entry.update(pdf_pages=page_count, document_words=words(entry["text"]))
+            entry["chapter_index"] = toc
             self.save()
         return key
 

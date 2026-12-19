@@ -2,36 +2,49 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pomodoro import Pomodoro, request_alarm
+from pomodoro import Pomodoro, request_alarm, request_transition
 from reader_prefs import validate
 from reader_view import tomato_hit, tomato_shapes
 
 
 class PomodoroTests(unittest.TestCase):
-    def test_phase_boundaries_and_reset(self):
+    def test_phase_waits_without_consuming_next_phase(self):
         timer = Pomodoro()
         self.assertEqual(timer.progress(0,25,5), (1,False))
         self.assertEqual(timer.progress(750,25,5), (.5,False))
-        self.assertEqual(timer.progress(1500,25,5), (0,True))
-        self.assertEqual(timer.progress(1650,25,5), (.5,True))
-        self.assertEqual(timer.progress(1800,25,5), (1,False))
-        timer.reset(900)
-        self.assertEqual(timer.progress(900,1,1), (1,False))
+        self.assertEqual(timer.progress(1500,25,5), (0,False))
+        self.assertTrue(timer.waiting)
+        self.assertEqual(timer.progress(1800,25,5), (0,False))
+        timer.toggle(1800)
+        self.assertFalse(timer.waiting)
+        self.assertEqual(timer.progress(1800,25,5), (0,True))
+        self.assertEqual(timer.progress(1950,25,5), (.5,True))
+        self.assertEqual(timer.progress(2100,25,5), (1,True))
+        self.assertTrue(timer.waiting)
+        timer.toggle(2400)
+        self.assertEqual(timer.progress(2400,25,5), (1,False))
 
     def test_default_cycle_has_three_short_breaks_and_one_long(self):
         timer = Pomodoro()
-        for minutes in (25,55,85):
-            self.assertEqual(timer.progress(minutes*60,25,5), (0,True))
-            self.assertEqual(timer.progress(minutes*60+150,25,5), (.5,True))
-        self.assertEqual(timer.progress(115*60,25,5), (0,True))
-        self.assertEqual(timer.progress(115*60+450,25,5), (.5,True))
+        for i, minutes in enumerate((25,55,85,115)):
+            boundary = minutes * 60
+            self.assertEqual(timer.progress(boundary,25,5), (0,False))
+            timer.toggle(boundary)
+            length = 5 if i < 3 else 15
+            self.assertEqual(timer.progress(boundary+length*30,25,5), (.5,True))
+            self.assertEqual(timer.progress(boundary+length*60,25,5), (1,True))
+            timer.toggle(boundary+length*60)
         self.assertEqual(timer.progress(130*60,25,5), (1,False))
+        self.assertEqual(timer.completed_blocks,0)
 
     def test_custom_blocks_and_long_break(self):
         timer = Pomodoro()
-        self.assertEqual(timer.progress(300,2,1,2,3), (0,True))
-        self.assertEqual(timer.progress(390,2,1,2,3), (.5,True))
-        self.assertEqual(timer.progress(480,2,1,2,3), (1,False))
+        for end, rest_end in ((120,180),(300,480)):
+            timer.progress(end,2,1,2,3)
+            timer.toggle(end,2)
+            self.assertEqual(timer.progress((end+rest_end)/2,2,1,2,3), (.5,True))
+            timer.progress(rest_end,2,1,2,3)
+            timer.toggle(rest_end,2)
 
     def test_default_is_vibration_only_and_tones_are_allowlisted(self):
         prefs = validate({})
@@ -39,12 +52,20 @@ class PomodoroTests(unittest.TestCase):
                          ("Sin sonido",4,15))
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            request_alarm(tmp,prefs["pomodoro_sound"])
-            request_alarm(tmp,"../not-allowed")
+            self.assertFalse(request_alarm(tmp,prefs["pomodoro_sound"]))
+            self.assertFalse(request_alarm(tmp,"../not-allowed"))
             self.assertEqual(list(root.iterdir()), [])
-            request_alarm(tmp,"Suave")
-            request_alarm(tmp,"Doble")
+            self.assertTrue(request_alarm(tmp,"Suave"))
+            self.assertTrue(request_alarm(tmp,"Doble"))
             self.assertEqual({f.name for f in root.iterdir()}, {".pulso-tone-soft",".pulso-tone-double"})
+
+    def test_transition_cues_vibrate_even_without_audio(self):
+        with TemporaryDirectory() as tmp:
+            self.assertTrue(request_transition(tmp,"Sin sonido"))
+            self.assertTrue(request_transition(tmp,"Suave"))
+            self.assertTrue(request_transition(tmp,"Doble"))
+            self.assertEqual({f.name for f in Path(tmp).iterdir()},
+                             {".pulso-phase",".pulso-phase-soft",".pulso-phase-double"})
 
     def test_pause_does_not_consume_remaining_time(self):
         timer = Pomodoro()
@@ -53,7 +74,8 @@ class PomodoroTests(unittest.TestCase):
         self.assertEqual(timer.progress(90,1,1), (.75,False))
         timer.toggle(90)
         self.assertFalse(timer.paused)
-        self.assertEqual(timer.progress(135,1,1), (0,True))
+        self.assertEqual(timer.progress(135,1,1), (0,False))
+        timer.toggle(135)
         self.assertEqual(timer.progress(165,1,1), (.5,True))
 
     def test_hud_hit_target_does_not_consume_paging_taps(self):
