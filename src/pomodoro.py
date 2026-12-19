@@ -1,4 +1,17 @@
-"""Pomodoro phase and progress driven by the foreground session clock."""
+"""Pomodoro phase state, independent of foreground reading statistics."""
+import json
+import time
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+CUES = ("lectura", "descanso", "sesion")
+
+
+def timer_clock():
+    # Android/Linux BOOTTIME, like Android elapsedRealtime, includes suspend.
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
 
 
 class Pomodoro:
@@ -15,8 +28,10 @@ class Pomodoro:
         self.resting = False
         self.completed_blocks = 0
         self.waiting = False
+        self.revision = getattr(self, "revision", 0) + 1
 
     def toggle(self, elapsed, blocks=4):
+        self.revision += 1
         if self.waiting:
             if self.resting:
                 if self.completed_blocks >= blocks:
@@ -32,12 +47,21 @@ class Pomodoro:
         else:
             self.paused_at = elapsed
 
-    def progress(self, elapsed, focus_minutes, break_minutes, blocks=4, long_minutes=15):
-        phase_minutes = focus_minutes
+    def deadline(self, focus_minutes, break_minutes, blocks=4, long_minutes=15):
+        minutes = focus_minutes
         if self.resting:
-            phase_minutes = long_minutes if self.completed_blocks >= blocks else break_minutes
+            minutes = long_minutes if self.completed_blocks >= blocks else break_minutes
+        return self.origin + minutes * 60
+
+    def cue(self, blocks):
+        if not self.resting:
+            return "lectura"
+        return "sesion" if self.completed_blocks >= blocks else "descanso"
+
+    def progress(self, elapsed, focus_minutes, break_minutes, blocks=4, long_minutes=15):
+        duration = self.deadline(focus_minutes, break_minutes, blocks, long_minutes) - self.origin
         tick = self.paused_at if self.paused else elapsed
-        fraction = min(1, max(0, tick - self.origin) / (phase_minutes * 60))
+        fraction = min(1, max(0, tick - self.origin) / duration)
         if fraction == 1:
             self.waiting = True
         if self.waiting:
@@ -45,29 +69,31 @@ class Pomodoro:
         return (fraction if self.resting else 1 - fraction), self.resting
 
 
-def request_alarm(directory, sound):
-    """Preview an allowed local Android tone without vibrating."""
-    markers = {"Suave": ".pulso-tone-soft", "Doble": ".pulso-tone-double"}
-    return _request_feedback(directory, markers.get(sound))
+def request_alarm(directory, cue):
+    """Preview one allow-listed local Android cue without vibrating."""
+    return cue in CUES and _request(directory, ".pulso-pomodoro-preview", {"cue": cue})
 
 
-def request_transition(directory, sound):
-    """Vibrate on every phase change, with an optional user-selected tone."""
-    markers = {"Suave": ".pulso-phase-soft", "Doble": ".pulso-phase-double"}
-    return _request_feedback(directory, markers.get(sound, ".pulso-phase"))
+def request_schedule(directory, token=None, deadline=None, cue=None, sound=False):
+    """Schedule one native cue, or cancel it by omitting the token."""
+    if token is None:
+        return _request(directory, ".pulso-pomodoro-schedule", {})
+    if cue not in CUES:
+        return False
+    return _request(directory, ".pulso-pomodoro-schedule",
+                    dict(token=token, due=round(deadline * 1000), cue=cue, sound=bool(sound)))
 
 
-def _request_feedback(directory, marker):
-    from pathlib import Path
-    from tempfile import NamedTemporaryFile
-
-    if not directory or not marker:
+def _request(directory, marker, payload):
+    if not directory:
         return False
     root = Path(directory)
     temp = None
     try:
-        with NamedTemporaryFile(prefix=".pulso-tone-", dir=root, delete=False) as request:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".pulso-pomodoro-", dir=root,
+                                delete=False) as request:
             temp = Path(request.name)
+            json.dump(payload, request)
         temp.replace(root / marker)
         return True
     except OSError:

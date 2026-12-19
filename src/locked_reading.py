@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from reader import paginate, resolve_anchor
-from reader_prefs import MARKERS
+from reader_prefs import GUIDE_POINTS, MARKERS
 
 REQUEST = ".pulso-lock-request"
 RESULT = ".pulso-lock-result"
@@ -31,6 +31,7 @@ def arm(directory, books, selected, *, width, height, settings):
                               font_size=settings["font_size"], font=settings["font"],
                               text_align=settings["text_align"],
                               mask_opacity=settings["opacity"], marker=MARKERS[settings["marker"]],
+                              guide_points=GUIDE_POINTS.get(settings.get("guide_points"), 1),
                               snap=settings["snap"], margin=settings["margin"],
                               padding=settings["padding"], row_height=settings["row"]), ensure_ascii=False).encode("utf-8")
     if len(payload) > MAX_BYTES:

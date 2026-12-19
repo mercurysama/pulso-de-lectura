@@ -1,8 +1,9 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pomodoro import Pomodoro, request_alarm, request_transition
+from pomodoro import Pomodoro, request_alarm, request_schedule
 from reader_prefs import validate
 from reader_view import tomato_hit, tomato_shapes
 
@@ -29,7 +30,9 @@ class PomodoroTests(unittest.TestCase):
         for i, minutes in enumerate((25,55,85,115)):
             boundary = minutes * 60
             self.assertEqual(timer.progress(boundary,25,5), (0,False))
+            self.assertEqual(timer.cue(4), "lectura")
             timer.toggle(boundary)
+            self.assertEqual(timer.cue(4), "descanso" if i < 3 else "sesion")
             length = 5 if i < 3 else 15
             self.assertEqual(timer.progress(boundary+length*30,25,5), (.5,True))
             self.assertEqual(timer.progress(boundary+length*60,25,5), (1,True))
@@ -50,22 +53,26 @@ class PomodoroTests(unittest.TestCase):
         prefs = validate({})
         self.assertEqual((prefs["pomodoro_sound"],prefs["focus_blocks"],prefs["long_break_minutes"]),
                          ("Sin sonido",4,15))
+        self.assertEqual(validate({"pomodoro_sound": "Suave"})["pomodoro_sound"], "Activado")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertFalse(request_alarm(tmp,prefs["pomodoro_sound"]))
             self.assertFalse(request_alarm(tmp,"../not-allowed"))
             self.assertEqual(list(root.iterdir()), [])
-            self.assertTrue(request_alarm(tmp,"Suave"))
-            self.assertTrue(request_alarm(tmp,"Doble"))
-            self.assertEqual({f.name for f in root.iterdir()}, {".pulso-tone-soft",".pulso-tone-double"})
+            for cue in ("lectura", "descanso", "sesion"):
+                self.assertTrue(request_alarm(tmp,cue))
+                self.assertEqual(json.loads((root / ".pulso-pomodoro-preview").read_text()), {"cue": cue})
+            self.assertEqual(len(list(root.iterdir())), 1)
 
-    def test_transition_cues_vibrate_even_without_audio(self):
+    def test_native_alarm_protocol_replaces_and_cancels(self):
         with TemporaryDirectory() as tmp:
-            self.assertTrue(request_transition(tmp,"Sin sonido"))
-            self.assertTrue(request_transition(tmp,"Suave"))
-            self.assertTrue(request_transition(tmp,"Doble"))
-            self.assertEqual({f.name for f in Path(tmp).iterdir()},
-                             {".pulso-phase",".pulso-phase-soft",".pulso-phase-double"})
+            output = Path(tmp) / ".pulso-pomodoro-schedule"
+            self.assertTrue(request_schedule(tmp, "phase-1", 25.123, "lectura"))
+            self.assertEqual(json.loads(output.read_text()),
+                             {"cue": "lectura", "due": 25123, "sound": False, "token": "phase-1"})
+            self.assertTrue(request_schedule(tmp, "phase-2", 26, "descanso", True))
+            self.assertTrue(json.loads(output.read_text())["sound"])
+            self.assertTrue(request_schedule(tmp))
+            self.assertEqual(json.loads(output.read_text()), {})
 
     def test_pause_does_not_consume_remaining_time(self):
         timer = Pomodoro()

@@ -12,9 +12,6 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.provider.Settings
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -23,7 +20,6 @@ import android.view.WindowManager
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicReference
 import android.media.AudioManager
-import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -53,11 +49,6 @@ class MainActivity : FlutterFragmentActivity() {
         private const val PICK_BOOK_MARKER = ".pulso-pick-book"
         private const val PICK_BOOK_REQUEST = 0x5042
         private const val EXIT_MARKER = ".pulso-exit"
-        private const val SOFT_TONE_MARKER = ".pulso-tone-soft"
-        private const val PHASE_MARKER = ".pulso-phase"
-        private const val PHASE_SOFT_MARKER = ".pulso-phase-soft"
-        private const val PHASE_DOUBLE_MARKER = ".pulso-phase-double"
-        private const val DOUBLE_TONE_MARKER = ".pulso-tone-double"
         private val executor = ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4)
         )
@@ -65,13 +56,14 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var exitObserver: FileObserver? = null
     private var pickerInFlight = false
-    private var pomodoroTone: ToneGenerator? = null
+    private var pomodoroObserver: FileObserver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pickerInFlight = savedInstanceState?.getBoolean("pulsoBookPicker") ?: false
         enterImmersiveMode()
         volumeControlStream = AudioManager.STREAM_MUSIC
+        watchPomodoroRequests()
         if (savedInstanceState == null) receiveBook(intent)
     }
 
@@ -80,13 +72,12 @@ class MainActivity : FlutterFragmentActivity() {
         super.onPostResume()
         enterImmersiveMode()
         startWatchingForExit()
+        PomodoroFeedback.refreshHandler(applicationContext)
     }
 
     override fun onPause() {
         exitObserver?.stopWatching()
         exitObserver = null
-        pomodoroTone?.release()
-        pomodoroTone = null
         super.onPause()
     }
 
@@ -96,12 +87,8 @@ class MainActivity : FlutterFragmentActivity() {
         // Same app-private directory as FLET_APP_STORAGE_DATA.
         val root = File(filesDir, "data")
         if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) return
-        val feedback = setOf(SOFT_TONE_MARKER, DOUBLE_TONE_MARKER, PHASE_MARKER,
-            PHASE_SOFT_MARKER, PHASE_DOUBLE_MARKER)
-        val markers = feedback + setOf(EXIT_MARKER, LOCK_MARKER, PICK_BOOK_MARKER)
-        // Discard requests left over from a process that stopped watching.
-        markers.filterNot { it in feedback }
-            .forEach { File(root, it).delete() }
+        val markers = setOf(EXIT_MARKER, LOCK_MARKER, PICK_BOOK_MARKER)
+        markers.forEach { File(root, it).delete() }
         exitObserver = object : FileObserver(root.absolutePath, FileObserver.MOVED_TO) {
             override fun onEvent(event: Int, path: String?) {
                 if (path == null || path !in markers || (event and FileObserver.MOVED_TO) == 0) return
@@ -116,17 +103,48 @@ class MainActivity : FlutterFragmentActivity() {
                     when (path) {
                         PICK_BOOK_MARKER -> launchBookPicker()
                         EXIT_MARKER -> finish()
-                        else -> playPomodoroFeedback(path)
                     }
                 }
             }
         }.also { it.startWatching() }
-        // A fresh tone may be queued just before the observer starts.
-        for (path in feedback) {
+    }
+
+    @Suppress("DEPRECATION")
+    private fun watchPomodoroRequests() {
+        val root = File(filesDir, "data")
+        if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) return
+        val markers = setOf(PomodoroFeedback.SCHEDULE, PomodoroFeedback.PREVIEW)
+        fun consume(path: String) {
+            if (isDestroyed) return
             val marker = File(root, path)
-            val age = System.currentTimeMillis() - marker.lastModified()
-            if (marker.delete() && age in 0L..2000L) playPomodoroFeedback(path)
+            if (marker.length() !in 2L..512L) return
+            if (path == PomodoroFeedback.PREVIEW &&
+                System.currentTimeMillis() - marker.lastModified() !in 0L..2_000L) {
+                marker.delete()
+                return
+            }
+            // Rename first so a fresh atomic request can't be deleted by this one.
+            val claimed = File.createTempFile(".pulso-consumed-", ".json", root)
+            try {
+                if (marker.renameTo(claimed))
+                    PomodoroFeedback.handle(applicationContext, path, JSONObject(claimed.readText()))
+            } finally {
+                claimed.delete()
+            }
         }
+        pomodoroObserver = object : FileObserver(root.absolutePath, FileObserver.MOVED_TO) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == null || path !in markers || (event and FileObserver.MOVED_TO) == 0) return
+                runOnUiThread { runCatching { consume(path) } }
+            }
+        }.also { it.startWatching() }
+        markers.forEach { runCatching { consume(it) } }
+    }
+
+    override fun onDestroy() {
+        pomodoroObserver?.stopWatching()
+        pomodoroObserver = null
+        super.onDestroy()
     }
 
     private fun launchProtectedReading(marker: File) {
@@ -153,51 +171,6 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: RuntimeException) {
             LockedReadingActivity.pending.set(null)
             Toast.makeText(this, "No se pudo preparar la lectura protegida.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun playPomodoroFeedback(path: String) {
-        if (path == PHASE_MARKER || path == PHASE_SOFT_MARKER || path == PHASE_DOUBLE_MARKER) {
-            try {
-                if (Settings.System.getInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0) {
-                    val vibrator = getSystemService(Vibrator::class.java)
-                    if (vibrator?.hasVibrator() == true) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            vibrator.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
-                        } else {
-                            vibrator.vibrate(180L)
-                        }
-                    }
-                }
-            } catch (_: RuntimeException) {
-                // Haptics are optional and must not suppress the chosen tone.
-            }
-        }
-        if (path != PHASE_MARKER) playPomodoroTone(path == DOUBLE_TONE_MARKER || path == PHASE_DOUBLE_MARKER)
-    }
-
-    private fun playPomodoroTone(double: Boolean) {
-        try {
-            pomodoroTone?.release()
-            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
-            pomodoroTone = tone
-            if (!tone.startTone(ToneGenerator.TONE_PROP_BEEP, 220)) {
-                tone.release()
-                pomodoroTone = null
-                return
-            }
-            if (double) window.decorView.postDelayed({
-                if (pomodoroTone === tone) tone.startTone(ToneGenerator.TONE_PROP_BEEP, 220)
-            }, 300L)
-            window.decorView.postDelayed({
-                if (pomodoroTone === tone) {
-                    tone.release()
-                    pomodoroTone = null
-                }
-            }, if (double) 600L else 300L)
-        } catch (_: RuntimeException) {
-            // Audio is optional; it must never interrupt reading.
         }
     }
 
@@ -371,6 +344,7 @@ class LockedReadingActivity : Activity() {
     private var fontSize = 17f
     private var opacity = 90
     private var textAlign = Paint.Align.CENTER
+    private var guidePoints = 1
     private var markerColor = 0xffff5353.toInt()
     private var snap = true
     private var margin = 32
@@ -388,6 +362,7 @@ class LockedReadingActivity : Activity() {
     private var sessionMillis = 0L
     private var screenMillis = 0L
     private var screenContactSince: Long? = null
+    private var screenEntryRow: Int? = null
     private var activeSince: Long? = null
     private var lastScreenSeconds = 0L
     private var lastScreenRate: Int? = null
@@ -406,9 +381,12 @@ class LockedReadingActivity : Activity() {
         }
     }
 
-    private fun screenContact(active: Boolean) {
+    private fun screenContact(active: Boolean, entryRow: Int? = null) {
         val now = SystemClock.elapsedRealtime()
-        if (active && screenContactSince == null) screenContactSince = now
+        if (active && screenContactSince == null) {
+            screenContactSince = now
+            if (screenEntryRow == null) screenEntryRow = entryRow
+        }
         if (!active) {
             screenContactSince?.let { screenMillis += (now-it).coerceAtLeast(0) }
             screenContactSince = null
@@ -423,7 +401,7 @@ class LockedReadingActivity : Activity() {
         if (forward) {
             lastScreenSeconds = 0
             lastScreenRate = null
-            val count = book.pages[book.index].sumOf { wordPattern.findAll(it).count() }
+            val count = book.pages[book.index].drop(screenEntryRow ?: 0).sumOf { wordPattern.findAll(it).count() }
             if (elapsed >= 100 && count > 0) {
                 lastScreenSeconds = elapsed / 1000
                 lastScreenRate = kotlin.math.round(count * 60000.0 / elapsed).toInt()
@@ -431,6 +409,7 @@ class LockedReadingActivity : Activity() {
         }
         sessionMillis += delta
         screenMillis = 0
+        screenEntryRow = null
         if (activeSince != null) activeSince = now
     }
 
@@ -479,6 +458,7 @@ class LockedReadingActivity : Activity() {
         fontSize = document.getInt("font_size").coerceIn(12,32).toFloat()
         opacity = document.getInt("mask_opacity").coerceIn(90,100)
         markerColor = Color.parseColor(document.getString("marker"))
+        guidePoints = if (document.optInt("guide_points", 1) == 2) 2 else 1
         textAlign = when (document.optString("text_align")) {
             "Izquierda" -> Paint.Align.LEFT
             "Derecha" -> Paint.Align.RIGHT
@@ -604,6 +584,7 @@ class LockedReadingActivity : Activity() {
     private inner class ReadingSurface : View(this@LockedReadingActivity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val hour = SimpleDateFormat("HH:mm", Locale.getDefault())
+        private var activeGuide = -1
         private var pointerX = Float.NaN
         private var pointerY = Float.NaN
         private var guideTop = Float.NaN
@@ -611,6 +592,7 @@ class LockedReadingActivity : Activity() {
         private var pageCue = false
         private var lastLineCueMillis = -1L
         private var validDrag = false
+        private var guideTouch = false
         private var startY = 0f
         private var startRow = 0
         private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -648,7 +630,14 @@ class LockedReadingActivity : Activity() {
             }
         }
 
+        private fun anchors(): FloatArray {
+            if (guidePoints != 2 || width < dp(144)) return floatArrayOf(width / 2f)
+            val inset = maxOf(dp(48).toFloat(), width * .20f)
+            return floatArrayOf(inset, width - inset)
+        }
+
         fun resetPoint() {
+            activeGuide = -1
             pointerX = Float.NaN
             pointerY = Float.NaN
             guideTop = Float.NaN
@@ -687,8 +676,11 @@ class LockedReadingActivity : Activity() {
             canvas.drawRect(0f,0f,width.toFloat(),aperture,paint)
             canvas.drawRect(0f,aperture+row,width.toFloat(),bottom(),paint)
             paint.color = markerColor
-            canvas.drawCircle(if (pointerX.isNaN()) width / 2f else pointerX.coerceIn(0f,width.toFloat()),
-                if (pointerY.isNaN()) aperture+row+dp(12) else pointerY.coerceIn(0f,bottom()),dp(9).toFloat(),paint)
+            val pointY = if (pointerY.isNaN()) aperture+row+dp(12) else pointerY.coerceIn(0f,bottom())
+            for ((i, anchor) in anchors().withIndex()) {
+                val x = if (i == activeGuide && !pointerX.isNaN()) pointerX.coerceIn(0f,width.toFloat()) else anchor
+                canvas.drawCircle(x, pointY, dp(9).toFloat(), paint)
+            }
             paint.color = 0xffa3adb5.toInt()
             paint.typeface = Typeface.MONOSPACE
             paint.textSize = dp(11).toFloat()
@@ -719,24 +711,27 @@ class LockedReadingActivity : Activity() {
                 screenContact(false)
                 return false
             }
-            taps.onTouchEvent(event)
             val book = books[selected]
             val lines = book.pages[book.index]
             val row = lineHeight(lines.size)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    validDrag = !isEdge(event)
                     dragging = false
                     pageCue = false
                     startY = event.y
                     startRow = book.row
                     val aperture = if (guideTop.isNaN()) top()+book.row*row else guideTop
-                    val x = if (pointerX.isNaN()) width/2f else pointerX.coerceIn(0f,width.toFloat())
+                    val positions = anchors()
+                    activeGuide = positions.indices.minByOrNull { kotlin.math.abs(positions[it] - event.x) } ?: 0
+                    val x = positions[activeGuide]
                     val y = if (pointerY.isNaN()) aperture+row+dp(12) else pointerY.coerceIn(0f,bottom())
                     val dx = event.x-x
                     val dy = event.y-y
-                    screenContact(validDrag && lines.isNotEmpty() && lockedDialog?.isShowing != true &&
-                        dx*dx+dy*dy <= dp(22)*dp(22))
+                    val sideEdge = width > 2 * dp(32) && (event.x < dp(32) || event.x >= width - dp(32))
+                    guideTouch = !sideEdge && lines.isNotEmpty() &&
+                        lockedDialog?.isShowing != true && dx*dx+dy*dy <= dp(22)*dp(22)
+                    validDrag = guideTouch || !isEdge(event)
+                    screenContact(guideTouch, book.row)
                 }
                 MotionEvent.ACTION_MOVE -> if (validDrag && lines.isNotEmpty() &&
                     (dragging || kotlin.math.abs(event.y - startY) >= dp(7))) {
@@ -761,7 +756,8 @@ class LockedReadingActivity : Activity() {
                 MotionEvent.ACTION_UP -> if (dragging) {
                     if (event.y >= bottom() && book.index < book.pages.lastIndex) movePage(1, haptic = !pageCue)
                     else {
-                        pointerX = width / 2f
+                        activeGuide = -1
+                        pointerX = Float.NaN
                         remember(book)
                         invalidate()
                     }
@@ -773,6 +769,7 @@ class LockedReadingActivity : Activity() {
                     resetPoint()
                 }
             }
+            if (!guideTouch) taps.onTouchEvent(event)
             return true
         }
     }

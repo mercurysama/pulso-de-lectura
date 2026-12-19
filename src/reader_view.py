@@ -4,7 +4,7 @@ import flet.canvas as cv
 
 from reader import Heading, TOP, MIN_MARGIN, MAX_MARGIN, aperture, in_control_margin
 from pulso_version import VERSION
-from reader_prefs import FONTS, MARKERS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
+from reader_prefs import FONTS, GUIDE_POINTS, MARKERS, POMODORO_SOUNDS, TEXT_ALIGNMENTS, THEMES
 
 POINT_RADIUS = 9
 FOCUS_SLIDER_COLOR = "#F07870"
@@ -66,6 +66,35 @@ def draw_sheet(layer, sheet, state):
         layer.controls[0].update()
 
 
+def guide_anchors(width, mode):
+    if mode == "Dos" and width >= 144:
+        inset = max(48, width * .20)
+        return inset, width - inset
+    return (width / 2,)
+
+
+def guide_positions(state):
+    anchors = guide_anchors(state["width"], state.get("guide_points", "Uno"))
+    point = state["point"]
+    active = state.get("active_guide")
+    y = point[1] if point else state["finger"]
+    y = max(POINT_RADIUS, min(state["height"]-POINT_RADIUS, y))
+    return tuple(
+        (max(POINT_RADIUS, min(state["width"]-POINT_RADIUS, point[0])),
+         y) if point and active == i else (anchor, y)
+        for i, anchor in enumerate(anchors)
+    )
+
+
+def guide_hit(state, pos):
+    if state["finger"] is None:
+        return None
+    positions = guide_positions(state)
+    distances = [(pos.x-x)**2 + (pos.y-y)**2 for x, y in positions]
+    idx = min(range(len(distances)), key=distances.__getitem__)
+    return idx if distances[idx] <= 22**2 else None
+
+
 def draw_mask(shade, state):
     y = state["finger"]
     items = []
@@ -81,11 +110,9 @@ def draw_mask(shade, state):
                      cv.Rect(x=0, y=b, width=state["width"], height=max(0,state["height"]-b), paint=translucent)]
             items.append(cv.Rect(x=0,y=state["height"]-state["margin"],width=state["width"],
                                  height=state["margin"],paint=opaque))
-        x, point_y = state["point"] or (state["width"]/2, y)
-        x = max(POINT_RADIUS, min(state["width"]-POINT_RADIUS, x))
-        point_y = max(POINT_RADIUS, min(state["height"]-POINT_RADIUS, point_y))
-        items.append(cv.Circle(x=x, y=point_y, radius=POINT_RADIUS,
-                               paint=ft.Paint(color=MARKERS[state["marker"]])))
+        items.extend(cv.Circle(x=x, y=point_y, radius=POINT_RADIUS,
+                               paint=ft.Paint(color=MARKERS[state["marker"]]))
+                     for x, point_y in guide_positions(state))
     shade.shapes = items
     if shade.parent is not None:
         shade.update()
@@ -235,6 +262,7 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
         ft.TabBarView(expand=True,controls=[
             body(ft.Switch(label="Autoenfoque",value=state["snap"],on_change=lambda e: set_pref("snap",e.control.value)),
                  dropdown("Color del punto","marker",MARKERS),
+                 dropdown("Puntos de guía","guide_points",GUIDE_POINTS),
                  ft.Text("Altura del margen de control"),slider("margin",MIN_MARGIN,MAX_MARGIN,12,"dp",True),
                  ft.Text("Opacidad de la máscara negra"),slider("opacity",90,100,2,"%")),
             body(*bookmark_controls()),
@@ -257,8 +285,10 @@ def settings_dialog(state, *, set_pref, bookmark_controls, page_slider,
                  duration("Descanso largo", "long_break_minutes", 60, REST_SLIDER_COLOR),
                  ft.Text("Bloques de lectura antes del descanso largo"),slider("focus_blocks",2,8,6,""),
                  dropdown("Sonido en Android","pomodoro_sound",POMODORO_SOUNDS),
-                 *([ft.Text("Usa el volumen multimedia. Sonido disponible en el lector normal."),
-                    ft.TextButton("Probar sonido",on_click=preview_alarm)] if preview_alarm else [])),
+                 *([ft.Text("Los timbres usan el volumen de alarmas. Solo en el lector normal."),
+                    ft.Row(wrap=True, controls=[ft.TextButton(label, on_click=lambda _, cue=cue: preview_alarm(cue))
+                        for label, cue in (("Probar fin de lectura","lectura"), ("Probar fin de descanso","descanso"),
+                                           ("Probar fin de sesión","sesion"))])] if preview_alarm else [])),
             body(ft.Text("Proyecto Gutenberg",size=18),
                  ft.Text("Biblioteca gratuita de libros electrónicos. Descarga un EPUB y ábrelo desde la Biblioteca de Pulso."),
                  source_button("Abrir Proyecto Gutenberg", "https://www.gutenberg.org/"),

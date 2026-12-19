@@ -10,7 +10,7 @@ from unittest.mock import patch
 import flet as ft
 
 from main import main
-from reader import SAMPLE, last_line_finger_y
+from reader import SAMPLE, last_line_finger_y, line_anchor, paginate
 from test_flet_binding import at, settings_tabs
 from test_reopen import FakePage
 
@@ -79,6 +79,33 @@ class ReaderNavigationTest(unittest.TestCase):
         self.assertFalse(finish.visible)
         self.assertRegex(layers[-2].content.shapes[2].value,r"^Pant\. 1/")
         self.assertTrue(json.loads(self.books.read_text())["demo"]["finished"])
+
+    def test_guide_hold_does_not_page_and_saved_middle_row_sets_word_count(self):
+        from books import words
+        book = json.loads(self.books.read_text())
+        row = 3
+        book["demo"]["anchor"] = line_anchor(paginate(SAMPLE, 360, 640), 0, row)
+        self.books.write_text(json.dumps(book))
+        _, reader, layers = self.app(real_taps=True)
+        mask, hud = layers[1].content, layers[-2].content
+        count = sum(words(item.value) for item in layers[0].content.shapes[row:])
+        marker = mask.shapes[-1]
+        self.assertEqual(marker.y, last_line_finger_y(row + 1))
+        with patch("main.monotonic") as clock:
+            clock.return_value = 10
+            reader.on_pan_down(at(marker.x, marker.y))
+            clock.return_value = 12
+            reader.on_pan_cancel(None)
+            asyncio.run(reader.on_tap_up(at(marker.x + 8, marker.y)))
+            self.assertTrue(hud.shapes[2].value.startswith("Pant. 1/"))
+            clock.return_value = 30
+            reader.on_pan_down(at(marker.x, marker.y))
+            reader.on_pan_start(at(marker.x, marker.y))
+            clock.return_value = 33
+            reader.on_pan_update(at(marker.x, 630))
+            reader.on_pan_end(None)
+        self.assertTrue(hud.shapes[2].value.startswith("Pant. 2/"))
+        self.assertEqual(hud.shapes[3].value, f"0:05 · {count*12} ppm")
 
     def test_virtual_screens_do_not_replace_original_pdf_page_count(self):
         from test_books import sample_pdf
